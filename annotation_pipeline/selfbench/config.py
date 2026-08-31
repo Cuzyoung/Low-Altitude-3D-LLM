@@ -18,6 +18,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "fusion": {"backend": "demo"},
         "llm": {"backend": "demo"},
     },
+    "inputs": {
+        "single_image_min_support_views": 1,
+        "multi_image_min_support_views": 2,
+        "video_min_support_views": 1,
+        "video_frame_count": 8,
+        "video_timeout_seconds": 900,
+    },
     "thresholds": {
         "min_support_views": 2,
         "min_projection_precision": 0.80,
@@ -70,8 +77,8 @@ def validate_config(config: dict[str, Any]) -> None:
         if not isinstance(provider, dict):
             raise ValueError(f"providers.{name} must be a JSON object")
         backend = provider.get("backend", "demo")
-        if backend not in {"demo", "command"}:
-            raise ValueError(f"providers.{name}.backend must be demo or command")
+        if backend not in {"demo", "command", "http"}:
+            raise ValueError(f"providers.{name}.backend must be demo, command, or http")
         if backend == "command":
             command = provider.get("command")
             if not isinstance(command, (str, list)) or not command:
@@ -97,6 +104,33 @@ def validate_config(config: dict[str, Any]) -> None:
                 raise ValueError(f"providers.{name}.timeout_seconds must be positive")
             if not isinstance(provider.get("env", {}), dict):
                 raise ValueError(f"providers.{name}.env must be a JSON object")
+        if backend == "http":
+            url = str(provider.get("url", ""))
+            if not url.startswith(("http://", "https://")):
+                raise ValueError(f"providers.{name}.url must be an HTTP(S) URL")
+            timeout = provider.get("timeout_seconds", 7200)
+            if isinstance(timeout, bool) or int(timeout) <= 0:
+                raise ValueError(f"providers.{name}.timeout_seconds must be positive")
+            if not isinstance(provider.get("headers", {}), dict):
+                raise ValueError(f"providers.{name}.headers must be a JSON object")
+
+    inputs = config.get("inputs")
+    if not isinstance(inputs, dict):
+        raise ValueError("inputs must be a JSON object")
+    for key in (
+        "single_image_min_support_views",
+        "multi_image_min_support_views",
+        "video_min_support_views",
+        "video_frame_count",
+        "video_timeout_seconds",
+    ):
+        value = inputs.get(key)
+        if isinstance(value, bool) or int(value) < 1:
+            raise ValueError(f"inputs.{key} must be a positive integer")
+    if int(inputs["video_frame_count"]) < int(inputs["video_min_support_views"]):
+        raise ValueError(
+            "inputs.video_frame_count must cover inputs.video_min_support_views"
+        )
 
     thresholds = config.get("thresholds")
     if not isinstance(thresholds, dict):

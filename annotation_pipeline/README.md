@@ -1,4 +1,8 @@
-# SelfBench 2D/3D Annotation Pipeline
+# SelfBench Auto
+
+> Shared GPU server: read and follow [docs/OPERATIONS.md](docs/OPERATIONS.md)
+> before starting any model service. In particular, stop vLLM after every inference
+> window, verify GPU memory is released, and restore `/blob/thinking.py`.
 
 A fully automated, scene-centric pipeline that constructs the same multiple-choice QA from:
 
@@ -18,9 +22,14 @@ The emitted benchmark has three groups and fifteen types:
 - **EventState**: state classification, participant grounding, location grounding, evidence selection,
   and rule-defined severity.
 
+Event labels are domain-specific audited states rather than extra question types. Current static
+rules include traffic/person configurations and `flood_affected_infrastructure`, which requires a
+lifted water region and an adjacent lifted building/vehicle mask; it does not claim water depth,
+damage, or future risk.
+
 Every formal QA must include 2D evidence, 3D query evidence, cross-modal checks, a deterministic fact,
-and one unique A-D answer. LLMs may summarize, rewrite, and independently check answers, but the fact
-engine owns the gold answer.
+and one unique A-D answer. LLMs may summarize, rewrite, and perform a language-level answer
+consistency check, but the fact engine owns the gold answer.
 
 ## Install and enter through the CLI
 
@@ -43,6 +52,9 @@ working directory during startup, so use the installed `selfbench` command in th
 
 ## Input layout
 
+Single-image, multi-image, and video scenes are first-class inputs. Each manifest row must provide
+exactly one of `images` or `video`.
+
 The recommended layout is one directory per scene. Images inside a scene may have any names.
 
 ```text
@@ -60,22 +72,50 @@ The recommended layout is one directory per scene. Images inside a scene may hav
 Build a manifest:
 
 ```bash
-python3 -m selfbench index \
-  --input-root /images-root \
-  --layout subdirs \
-  --output manifests/scenes.jsonl \
-  --source mixed-aerial-corpus
+python3 -m selfbench index   --input-root /images-root   --layout subdirs   --output manifests/scenes.jsonl   --source mixed-aerial-corpus
 ```
 
 For a flat image directory with a fixed number of images per scene:
 
 ```bash
-python3 -m selfbench index \
-  --input-root /flat-images \
-  --layout flat \
-  --images-per-scene 4 \
-  --output manifests/scenes.jsonl
+python3 -m selfbench index   --input-root /flat-images   --layout flat   --images-per-scene 4   --output manifests/scenes.jsonl
 ```
+
+Set `--images-per-scene 1` for single-image scenes. They use the dedicated one-view validation
+policy in `inputs.single_image_min_support_views`; synchronized multi-image scenes retain a
+two-view default. Long-flight video uses one key-frame mask per entity as the minimum because an
+object may occur in only one reconstruction key frame. The mask must still lift to valid points in
+the same MapAnything map. When an object persists, dense SAM2 propagation through the original
+video adds multi-frame evidence; it is enrichment rather than a requirement for every entity.
+
+For one video per scene:
+
+```bash
+python3 -m selfbench index \
+  --input-root /videos \
+  --layout videos \
+  --output manifests/videos.jsonl \
+  --source UrbanVideoBench
+```
+
+Video frames are extracted deterministically in `00_ingest` with FFmpeg. The default uniformly
+samples `inputs.video_frame_count` frames. To reproduce a precomputed point cloud exactly, put its
+original zero-based frame indices in the manifest:
+
+```json
+{
+  "scene_id": "urban-video-000001",
+  "environment_id": "urban-video-000001",
+  "images": [],
+  "video": "/data/videos/scene.mp4",
+  "video_frame_indices": [0, 8, 16, 24, 32, 40, 48, 56],
+  "source": "UrbanVideoBench",
+  "metadata": {}
+}
+```
+
+The extracted image paths, source frame indices, video probe information, and sampling method are
+stored in `00_ingest/video_frames/frames.json`. Both downstream branches consume the same frames.
 
 A manifest row is deliberately dataset-agnostic:
 
@@ -92,37 +132,119 @@ A manifest row is deliberately dataset-agnostic:
 If multiple scenes share an environment, replace their `environment_id` values before running so
 the deterministic split keeps that environment atomic.
 
+## Import the initial SelfBench assets
+
+The initial-asset project emits one JSONL row per selected scene, including its source dataset,
+source image set or video, point-cloud path, and exactly two question assignments. Importing it
+validates the 15 type IDs, both assignment slots, unique scene IDs, and optional balanced slicing:
+
+```bash
+python3 -m selfbench import-assets \
+  --input /path/to/initial-assets/outputs/seed-20260831/scenes.jsonl \
+  --output manifests/pilot-15.jsonl \
+  --scene-count 15 \
+  --seed 20260831
+```
+
+On this server, fetch only the referenced files instead of downloading `/sftdata` and
+`/Pointcloud-VQA` in full:
+
+```bash
+python3 -m selfbench fetch-assets \
+  --manifest manifests/pilot-15.jsonl \
+  --output-root pilot_data \
+  --output-manifest manifests/pilot-15.local.jsonl \
+  --blob-manager /home/aiscuser/tools/blob_manager.py
+```
+
+The checked-in pilot manifest resolves to 15 scenes across five datasets: 9 single-image scenes,
+3 multi-image scenes, and 3 video scenes. It references 39 local assets (15 PLY, 21 images, and
+3 videos) and carries 30 assignments covering all 15 question types.
+
+The Phase-2 slice is now also local at `manifests/pilot-50.local.jsonl`: 50 scenes balanced as ten
+per dataset, with 30 single-image, ten synchronized multi-image, and ten video scenes. Its 119
+referenced files (59 images, ten videos, and 50 PLY files) occupy about 1.8 GiB. Production doctor
+passes with no missing/invalid assets; all 50 legacy PLY files require a MapAnything dense sidecar.
+
+## Audit a completed run and derive 3D model inputs
+
+The Phase-2 run has a dependency-free, scene-level quality audit. It reports all accepted and
+rejected attempts by dataset and media type, plus evidence distributions. It deliberately does
+not alter production thresholds:
+
+```bash
+python3 -m selfbench audit-quality \
+  --run runs/pilot50-batch01 \
+  --output runs/pilot50-batch01/quality
+```
+
+The first read-only 3D LLM converter turns canonical point-index roles into a specially colored
+PLY. It preserves point order and all non-RGB fields, writes to a separate derived directory, and
+records source/output digests, role colors, observer basis, and overlap policy:
+
+```bash
+python3 -m selfbench convert-3d \
+  --questions runs/pilot50-batch01/dataset/questions.jsonl \
+  --output runs/pilot50-batch01/model_inputs/colored-pointcloud
+```
+
+Use `--limit N` for a bounded smoke test or repeat `--qa-id <id>` to select exact questions. The
+canonical `scene.ply`, role `.npz`, and `query.json` are never overwritten. Bbox, point-feature,
+and model-token converters remain separate future adapters.
+
 ## Run
 
 The default config uses deterministic demo providers and is safe for a smoke test:
 
 ```bash
-python3 -m selfbench run \
-  --manifest manifests/scenes.jsonl \
-  --output runs/demo \
-  --config configs/default.json \
-  --workers 4
+python3 -m selfbench run   --manifest manifests/scenes.jsonl   --output runs/demo   --config configs/default.json   --workers 4
 ```
 
-Production models are isolated behind command providers. Copy
-`configs/command.example.json`, replace the four adapter paths, then run the same command.
-Commands are executed as argument arrays without a shell. Supported placeholders are:
+The fixed-revision production stack is configured in
+[`configs/production.json`](configs/production.json). It uses local HTTP services for the visual
+and reconstruction branches, a command adapter for fusion, and Qwen3.5-35B-A3B through a local
+vLLM service. Do not start those services by hand on this shared server. First run the read-only
+preflight:
+
+```bash
+python3 -m selfbench doctor \
+  --config configs/production.json \
+  --manifest manifests/pilot-15.local.jsonl
+```
+
+Then run a bounded GPU inference window. The outer wrapper is the required entry point: it only
+evicts the exact `/blob/thinking.py` keepalive, terminates the complete model-service process group
+on success, failure, timeout, or interruption, verifies GPU memory is clear, and restores the
+keepalive.
+
+```bash
+python3 scripts/gpu_inference_window.py \
+  --run-dir runs/pilot-real/gpu-window \
+  --gpus 0,1,2,3,4,5,6,7 \
+  --model-revision selfbench-prod-bundle-20260831 \
+  --timeout-seconds 3300 \
+  -- python3 scripts/run_production_window.py \
+       --manifest manifests/pilot-15.local.jsonl \
+       --output runs/pilot-real \
+       --scene-id <scene-id> \
+       --workers 1
+```
+
+The production launcher currently assigns GPUs 0–3 to Qwen/vLLM TP4, GPU 4 to the visual expert
+stack, GPU 5 to MapAnything, and leaves GPUs 6–7 free. It stops vLLM and both expert services in a
+`finally` block. A run is not complete unless `services/services.json` reports
+`all_services_stopped=true` and `gpu-window/gpu-window.json` reports
+`keepalive_restored=true`.
+
+For additional command adapters, commands are executed as argument arrays without a shell. The
+supported placeholders are:
 
 - `{task}`
 - `{request}`: input JSON written by the pipeline
 - `{output}`: response JSON the adapter must create
 
-Start from [`adapters/adapter_template.py`](adapters/adapter_template.py) and follow the complete
-response contract in [`adapters/README.md`](adapters/README.md). Before allocating GPUs, run the
-read-only preflight:
-
-```bash
-python3 -m selfbench doctor \
-  --config configs/production.json \
-  --manifest manifests/scenes.jsonl
-```
-
-It checks config types, placeholders, executables, adapter files, duplicate scene IDs, missing
+The complete provider contract is documented in [`adapters/README.md`](adapters/README.md). The
+doctor checks config types, placeholders, executables, adapter files, duplicate scene IDs, missing
 images, environment counts, and single-view scenes. Demo providers are reported as warnings so a
 contract smoke cannot be mistaken for a production-model run.
 
@@ -133,10 +255,8 @@ Useful commands:
 
 ```bash
 python3 -m selfbench status --output runs/production
-python3 -m selfbench run --manifest manifests/scenes.jsonl --output runs/production \
-  --config configs/production.json --scene-id scene-000001-acde1234
-python3 -m selfbench stage --manifest manifests/scenes.jsonl --output runs/production \
-  --config configs/production.json --scene-id scene-000001-acde1234 --name fusion
+python3 -m selfbench run --manifest manifests/scenes.jsonl --output runs/production   --config configs/production.json --scene-id scene-000001-acde1234
+python3 -m selfbench stage --manifest manifests/scenes.jsonl --output runs/production   --config configs/production.json --scene-id scene-000001-acde1234 --name fusion
 python3 -m selfbench export --output runs/production
 python3 -m selfbench doctor --config configs/production.json --manifest manifests/scenes.jsonl
 python3 -m selfbench print-config
@@ -236,6 +356,47 @@ The LLM adapter handles three tasks:
 - `answer_check`: return an `answers` mapping used only as an automatic consistency gate.
 
 The deterministic fact engine always assigns the gold letter after options are shuffled.
+
+## Implementation status
+
+The visual, MapAnything, fusion, and Qwen adapters are implemented. Real-model runs now cover all
+three media shapes: AVIMath single image, AirCopBench synchronized multi-image, and an
+UrbanVideoBench 140-frame video. Dense SAM2 propagation over the original video is implemented;
+for long navigation videos it enriches evidence when an object persists, while a same-frame
+SAM2-mask-to-MapAnything-point query remains valid with one-view entity support. The real video
+run produced 30 fused entities, four regions, ten Situated/Scene QA, and passed validation. Its
+run-level export correctly failed closed because the frozen two-slot plan requested an Event type
+for which the scene had no auditable event; cross-scene assignment must supply that slot in a
+multi-scene run. External-reference domain calibration and the full 1,500-scene build remain open.
+A FloodNet production run also passed end to end: it
+reconstructed 170,254 points, fused 24 entities and five regions, programmatically audited a flood
+state, and published its exact assigned Scene + Event pair. A subsequent CPU facts rebuild on the
+same frozen scene graph generated all 15 question types. In particular, Event participant choices
+now include the audited participant even when that entity is outside the default top four; the
+existing Qwen-rendered final QA remains the earlier 14-candidate run until the next GPU pilot.
+A content-appropriate LADI pilot was fetched as one PNG + one PLY and also passed: 172,914 points,
+16 fused entities, three regions, nine candidate types, and the exact assigned Situated + Scene
+pair. The pilot-only prefilter did not alter the frozen 1,500-scene initial asset.
+The global assignment solver was first exercised on existing real UrbanVideoBench and AirCopBench
+candidates: two unavailable original slots were exchanged across scenes, producing exactly two
+questions per scene with all four requested type quotas unchanged. The auditable result is stored
+at `runs/real-assignment-exchange-smoke-v1/report.json`. Phase 2 is now complete: the original 50
+scenes plus deterministic same-dataset reserves required 62 total attempts; 50 scenes were accepted
+and 12 were rejected without lowering evidence. Three automatic refill rounds preserved all 100
+original assignment IDs, and the final export contains exactly 50 scenes / 100 questions / 100
+answers / 100 audits across all 15 types after 72 evidence-preserving slot reassignments. The
+completion gate passed every ledger, quota, and QA-ID check and reports `completed_with_rejections`.
+`dataset/rejections.jsonl` retains all failed attempts and `dataset/completion.json` is the final
+machine-readable acceptance certificate.
+
+The post-run quality auditor now summarizes all 62 attempts by dataset and media shape without
+changing evidence thresholds. The first read-only 3D input converter is also implemented: it
+turns canonical role point indices into specially colored PLY files while preserving point order
+and recording source/output digests. A 15-type contract run converted one real QA per type.
+
+The current production-readiness audit, double-stream architecture diagram, expected output schema,
+real-run evidence, and remaining work are documented in
+[`docs/pipeline_readiness.html`](docs/pipeline_readiness.html).
 
 ## Tests
 

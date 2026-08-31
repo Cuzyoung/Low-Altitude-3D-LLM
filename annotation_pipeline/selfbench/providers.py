@@ -6,10 +6,13 @@ import json
 import math
 import shlex
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 from selfbench.io import stable_hash, write_json
+from selfbench.query_contract import write_index_npz
 
 
 class ProviderError(RuntimeError):
@@ -74,6 +77,45 @@ class CommandProvider(Provider):
         value = json.loads(response.read_text(encoding="utf-8"))
         if not isinstance(value, dict):
             raise ProviderError(f"{task} response must be a JSON object")
+        return value
+
+
+class HttpProvider(Provider):
+    """Invoke a persistent model service without reloading weights per scene."""
+
+    def __init__(self, config: dict[str, Any]) -> None:
+        self.url = str(config.get("url", "")).rstrip("/")
+        if not self.url:
+            raise ValueError("http backend requires url")
+        self.timeout = int(config.get("timeout_seconds", 7200))
+        self.headers = {str(k): str(v) for k, v in dict(config.get("headers") or {}).items()}
+
+    def invoke(self, task: str, payload: dict[str, Any], output_dir: Path) -> dict[str, Any]:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        request_path = output_dir / f"{task}.request.json"
+        response_path = output_dir / f"{task}.response.json"
+        write_json(request_path, payload)
+        body = json.dumps(
+            {"task": task, "payload": payload, "output_dir": str(output_dir.resolve())},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        headers = {"Content-Type": "application/json", **self.headers}
+        request = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise ProviderError(f"{task} service HTTP {exc.code}: {detail[:1000]}") from exc
+        except urllib.error.URLError as exc:
+            raise ProviderError(f"{task} service unavailable at {self.url}: {exc}") from exc
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ProviderError(f"{task} service returned invalid JSON") from exc
+        if not isinstance(value, dict):
+            raise ProviderError(f"{task} service response must be a JSON object")
+        write_json(response_path, value)
         return value
 
 
@@ -180,6 +222,9 @@ class DemoProvider(Provider):
         return {
             "scene_id": scene["scene_id"],
             "map_path": str(map_path),
+            "point_count": 64,
+            "point_order_id": "demo-point-order-v1",
+            "coordinate_frame": "selfbench-world-v1",
             "views": views,
             "primary_repeat": {"stable": True, "center_drift": 0.01, "extent_ratio": 1.0},
             "provider": "demo",
@@ -197,7 +242,7 @@ class DemoProvider(Provider):
                 "query_label": "ABCD"[index],
                 "centroid": list(centroids[index]),
                 "extent": list(extents[index]),
-                "point_query": str(output_dir / f"{item['entity_id']}.demo.query.json"),
+                "point_query": str(output_dir / "queries" / f"{item['entity_id']}.npz"),
                 "support_views": [e["view_id"] for e in item["image_evidence"]],
                 "cross_modal": {
                     "projection_precision": 0.95,
@@ -208,7 +253,7 @@ class DemoProvider(Provider):
                     "passed": True,
                 },
             })
-            write_json(Path(value["point_query"]), {"entity_id": item["entity_id"], "indices": list(range(index * 8, index * 8 + 8))})
+            write_index_npz(Path(value["point_query"]), range(index * 8, index * 8 + 8))
             entities.append(value)
         regions = []
         region_centers = ([4.0, 1.0, 0.0], [3.0, 4.0, 0.0], [1.0, -3.0, 0.0], [6.0, -2.0, 0.0])
@@ -217,10 +262,10 @@ class DemoProvider(Provider):
             value.update({
                 "query_label": "WXYZ"[index],
                 "centroid": list(region_centers[index]),
-                "point_query": str(output_dir / f"{item['region_id']}.demo.query.json"),
+                "point_query": str(output_dir / "queries" / f"{item['region_id']}.npz"),
                 "cross_modal": {"passed": True},
             })
-            write_json(Path(value["point_query"]), {"region_id": item["region_id"], "indices": list(range(32 + index * 8, 40 + index * 8))})
+            write_index_npz(Path(value["point_query"]), range(32 + index * 8, 40 + index * 8))
             regions.append(value)
         observers = []
         for view in reconstruction["views"]:
@@ -234,6 +279,9 @@ class DemoProvider(Provider):
         return {
             "scene_id": visual["scene_id"],
             "map_path": reconstruction["map_path"],
+            "point_count": reconstruction["point_count"],
+            "point_order_id": reconstruction["point_order_id"],
+            "coordinate_frame": reconstruction["coordinate_frame"],
             "observers": observers,
             "entities": entities,
             "regions": regions,
@@ -274,4 +322,6 @@ def make_provider(config: dict[str, Any], name: str) -> Provider:
         return DemoProvider(name)
     if backend == "command":
         return CommandProvider(provider_config)
+    if backend == "http":
+        return HttpProvider(provider_config)
     raise ValueError(f"Unsupported {name} provider backend: {backend}")

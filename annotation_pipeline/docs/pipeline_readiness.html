@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="audit-date" content="2026-08-31">
+  <title>SelfBench Auto · 3D 数据自动标注 Pipeline 实现状态</title>
+  <style>
+    :root {
+      --bg: #07111d;
+      --panel: #0d1b2b;
+      --panel-2: #12263a;
+      --line: #28435c;
+      --text: #edf7ff;
+      --muted: #9cb1c3;
+      --cyan: #42d7e9;
+      --green: #55d99a;
+      --amber: #ffbd59;
+      --red: #ff7185;
+      --purple: #ad91ff;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 82% 0, #173b57 0, transparent 32%),
+        radial-gradient(circle at 5% 20%, #182d4e 0, transparent 25%),
+        var(--bg);
+      font: 15px/1.7 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    a { color: var(--cyan); }
+    code, pre { font-family: "SFMono-Regular", Consolas, monospace; }
+    code { color: #bceef3; }
+    .shell { width: min(1220px, calc(100% - 36px)); margin: auto; }
+    header { padding: 68px 0 40px; }
+    .eyebrow { color: var(--cyan); font-size: 12px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { margin: 12px 0 16px; max-width: 1050px; font-size: clamp(34px, 5vw, 62px); line-height: 1.08; }
+    h2 { margin: 0 0 14px; font-size: 26px; }
+    h3 { margin: 22px 0 8px; font-size: 18px; }
+    p, li, td { color: var(--muted); }
+    strong { color: var(--text); }
+    .lead { max-width: 940px; font-size: 18px; color: #b5c7d7; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .chip, .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--line); border-radius: 999px;
+      padding: 5px 10px; background: #10243a; font-size: 12px;
+    }
+    nav { position: sticky; top: 0; z-index: 10; border-block: 1px solid var(--line); background: #07111fee; backdrop-filter: blur(12px); }
+    nav .shell { display: flex; gap: 3px; padding: 8px 0; overflow-x: auto; }
+    nav a { padding: 7px 10px; border-radius: 7px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+    nav a:hover { background: var(--panel-2); color: white; }
+    main { padding: 26px 0 80px; }
+    section { margin: 18px 0; padding: 28px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(145deg, #0e1d2df2, #091725f2); box-shadow: 0 18px 45px #0004; }
+    .callout { padding: 16px 18px; border: 1px solid #81602e; border-left: 4px solid var(--amber); border-radius: 10px; background: #2a2215; color: #efd59f; }
+    .callout.danger { border-color: #713542; border-left-color: var(--red); background: #2a151d; color: #ffc2cb; }
+    .callout.good { border-color: #287357; border-left-color: var(--green); background: #10281e; color: #b8efd3; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 20px 0; }
+    .stat { padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel-2); }
+    .stat b { display: block; color: var(--cyan); font-size: 30px; }
+    .stat span { color: var(--muted); }
+    .ok { color: var(--green) !important; }
+    .warn { color: var(--amber) !important; }
+    .bad { color: var(--red) !important; }
+    .partial { color: var(--purple) !important; }
+    .diagram { margin: 20px 0; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: #07131f; }
+    .input-hub, .merge-card, .output-card { max-width: 900px; margin: auto; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #11263a; text-align: center; }
+    .input-hub b, .merge-card b, .output-card b { color: var(--cyan); font-size: 17px; }
+    .streams { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .lane { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #0b1b2a; }
+    .lane-title { margin-bottom: 12px; font-weight: 800; color: var(--cyan); }
+    .flow { display: grid; gap: 9px; }
+    .node { position: relative; padding: 13px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+    .node b { display: block; color: var(--text); }
+    .node small { color: var(--muted); }
+    .node::after { content: "↓"; position: absolute; left: 50%; bottom: -21px; color: #5e819e; }
+    .node:last-child::after { display: none; }
+    .arrow { padding: 8px; text-align: center; color: #5f829f; font-size: 22px; }
+    .status-dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; }
+    .dot-ok { background: var(--green); box-shadow: 0 0 10px #55d99a88; }
+    .dot-partial { background: var(--amber); box-shadow: 0 0 10px #ffbd5988; }
+    .dot-missing { background: var(--red); box-shadow: 0 0 10px #ff718588; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+    .scroll { overflow: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: var(--cyan); background: #0b1c2b; position: sticky; top: 0; }
+    td:first-child { color: var(--text); font-weight: 650; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+    .card { padding: 17px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel-2); }
+    .card h3 { margin-top: 0; }
+    .priority { display: inline-block; min-width: 34px; margin-right: 8px; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 800; text-align: center; }
+    .p0 { color: #ffd5dc; background: #69293a; }
+    .p1 { color: #ffe1ad; background: #63461f; }
+    .p2 { color: #d6cfff; background: #40336d; }
+    pre { margin: 10px 0; padding: 16px; border: 1px solid var(--line); border-radius: 11px; background: #050e17; color: #d7f5ff; overflow: auto; font-size: 12px; line-height: 1.55; }
+    .checklist { margin: 0; padding-left: 0; list-style: none; }
+    .checklist li { margin: 9px 0; padding-left: 28px; position: relative; }
+    .checklist li::before { content: "□"; position: absolute; left: 3px; color: var(--amber); font-size: 18px; }
+    .roadmap { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .step { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+    .step b { display: block; color: var(--cyan); }
+    footer { padding: 24px 0 46px; color: var(--muted); }
+    @media (max-width: 900px) {
+      .stats, .roadmap { grid-template-columns: repeat(2, 1fr); }
+      .streams, .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .stats, .roadmap { grid-template-columns: 1fr; }
+      section { padding: 19px; }
+    }
+    @media print {
+      body { background: white; color: #111; }
+      nav { display: none; }
+      section, .card, .stat, .node, .lane, .diagram { box-shadow: none; background: white; }
+      p, li, td, .lead { color: #333; }
+    }
+  </style>
+</head>
+<body>
+  <header class="shell">
+    <div class="eyebrow">SelfBench Auto · implementation audit</div>
+    <h1>3D 数据自动标注 Pipeline：单图、多图、视频真实闭环均已跑通</h1>
+    <p class="lead">本报告以 <code>/home/aiscuser/gzy-56/lyf/spatial-qa/selfbench-auto</code> 的当前代码、固定版本模型、小切片和真实 GPU 运行产物为准。50-scene Phase-2 已完整跑通：原始场景与同数据集 reserve 共尝试 62 场，50 场接受、12 场拒绝，最终精确发布 100 QA；原始 100 个 assignment ID、15 类配额与 question/answer/audit 均通过 completion gate。62 次尝试的质量审计与首个特殊着色点云 3D LLM 转换器也已落地；外部真值域标定和 1.5K 全量构建仍待完成。</p>
+    <div class="chips">
+      <span class="chip">审计时间 2026-08-31 UTC</span>
+      <span class="chip">27/27 tests passed</span>
+      <span class="chip">real single / multi / video E2E</span>
+      <span class="chip">production adapters: 4/4 implemented</span>
+      <span class="chip">target: 1.5K scenes / 3K QA</span>
+      <span class="chip">canonical query v1 · academic only</span>
+    </div>
+  </header>
+
+  <nav><div class="shell">
+    <a href="#verdict">结论</a><a href="#architecture">双流结构</a><a href="#implementation">实现进度</a>
+    <a href="#data">数据现状</a><a href="#outputs">预期输出</a><a href="#gaps">实机缺口</a>
+    <a href="#decisions">已拍板方案</a><a href="#roadmap">落地顺序</a><a href="#evidence">审计依据</a>
+  </div></nav>
+
+  <main class="shell">
+    <div class="callout danger"><strong>共享服务器最高优先级运行规则：</strong>仅在真实推理即将开始时停止 <code>/blob/thinking.py</code>。vLLM 只能在有效推理窗口内运行；成功、失败或中断后都必须停止 vLLM 及其 worker，用进程表和 <code>nvidia-smi</code> 双重确认显存释放，然后重新启动并核验 <code>/blob/thinking.py</code>。空闲 vLLM 不得代替保卡程序。</div>
+    <section id="verdict">
+      <h2>1 · 当前结论</h2>
+      <div class="stats">
+        <div class="stat"><b class="ok">4 / 4</b><span>Visual、MapAnything、Fusion、Qwen/vLLM 生产 adapter 已实现</span></div>
+        <div class="stat"><b class="ok">3 种输入</b><span>单图、多图、140 帧视频均完成 2D→3D→QA→校验</span></div>
+        <div class="stat"><b class="ok">50 scenes</b><span>五数据集各 10：59 图片、10 视频、50 PLY，共 119 文件 / 约 1.8 GiB</span></div>
+        <div class="stat"><b class="ok">50 / 100</b><span>50 个有效场景 / 100 QA；62 attempts、12 rejections、72 slot swaps</span></div>
+      </div>
+      <div class="callout good"><strong>最短结论：</strong>生产链不再是空接口。固定 revision 的 Qwen3.5-35B-A3B、OneFormer、GroundingDINO、SAM2、DINOv2 与 MapAnything 已完成真实单图、多图、视频闭环；Fusion 只接受 mask→point 的可追溯证据，规则引擎拥有 gold，LLM 只负责总结、改写和语言一致性复核。</div>
+      <div class="callout"><strong>当前边界：</strong>这证明三类输入的服务、数据契约、几何 lift、QA、失败关闭与 GPU 生命周期能够闭环，不等于 15-scene 或 1.5K benchmark 已完成。跨视角 identity 精度、长视频追踪收益、UAV 领域几何/语义标定和 15×200 全局求解仍需实验。</div>
+      <h3>题目 assignment 已接入</h3>
+      <p>Pipeline 已读取初始资产的题型分配，每场景最终只发布两题；若指定题型证据不足，最大流分配器可在场景之间交换题型，并保持每场景两题与全局类型配额，不编造也不降低证据门槛。15-scene contract run 已得到 30 QA，15 类各 2 题；真实 AVIMath smoke 严格按 <code>0_1</code> 与 <code>1_1</code> 发布两题。</p>
+    </section>
+
+    <section id="architecture">
+      <h2>2 · 双流融合 Pipeline 设计结构图</h2>
+      <div class="diagram">
+        <div class="input-hub"><b>初始资产输入</b><br><small>scene ID · 数据集 · 源图片/视频 · 预生成 PLY · 指定的 2 个 question type ID</small></div>
+        <div class="arrow">↓ 媒体规范化、视频抽帧、输入 provenance 冻结</div>
+        <div class="streams">
+          <div class="lane">
+            <div class="lane-title">视觉流 · 2D evidence branch</div>
+            <div class="flow">
+              <div class="node"><b><span class="status-dot dot-ok"></span>00 Ingest / Media Adapter</b><small>单图、多图、视频已兼容；视频支持固定帧号或确定性均匀抽帧，并保存 frames manifest</small></div>
+              <div class="node"><b><span class="status-dot dot-partial"></span>10 Visual Adapter</b><small>Qwen3.5 VLM 语义/候选词表 + GroundingDINO proposal box + SAM2 mask；OneFormer 多数投票提供正式 category，DINOv2 跨视图门控；SAM2 已对原 MP4 全帧稠密传播并保存追踪审计</small></div>
+              <div class="node"><b><span class="status-dot dot-ok"></span>2D Evidence Pack</b><small>view ID · bbox/mask · confidence · entity/region membership · model revision</small></div>
+            </div>
+          </div>
+          <div class="lane">
+            <div class="lane-title">几何流 · 3D evidence branch</div>
+            <div class="flow">
+              <div class="node"><b><span class="status-dot dot-ok"></span>20 Reconstruction Adapter</b><small>现有 PLY 无 sidecar 时用固定 revision MapAnything 重建；主/重复推理同时输出 pose、intrinsics、逐像素点、conf 与 point order</small></div>
+              <div class="node"><b><span class="status-dot dot-partial"></span>Geometry Normalization</b><small>world frame、相机 cam2world、有效点、置信度与 PLY/NPZ 已统一；UAV 绝对米制仍未域校准</small></div>
+              <div class="node"><b><span class="status-dot dot-ok"></span>3D Evidence Pack</b><small>map path/digest · observer poses/basis · dense sidecars · repeat reconstruction metrics</small></div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow">↘　　　　　　　　　　　　↙</div>
+        <div class="merge-card"><b><span class="status-dot dot-partial"></span>30 Cross-modal Fusion</b><br><small>2D mask 按同一 view 的 dense sidecar lift 到精确 point indices → 跨视图关联 → 统一 scene graph/query labels → coverage、支持视图与 repeat stability 门禁。单图/同步多图/长视频分别采用 1/2/1 view 的实体证据策略；动态事件仍要求独立可审计证据</small></div>
+        <div class="arrow">↓</div>
+        <div class="merge-card"><b><span class="status-dot dot-ok"></span>40 Metadata + 50 Deterministic Facts</b><br><small>Qwen3.5 关闭 thinking 输出 strict JSON summary；规则引擎按可用前提生成最多 15 类 fact 并计算 gold。LLM 只提案和语言化，不能自行决定 gold。</small></div>
+        <div class="arrow">↓ 读取初始资产 assignment；不满足时由全局分配器交换</div>
+        <div class="merge-card"><b><span class="status-dot dot-partial"></span>60 QA + 70 Validation</b><br><small>四选一、选项打乱、答案分离、Qwen 改写/复核、canonical query v1 与文件/索引硬门已实现；完整 1.5K 全局验收仍待执行</small></div>
+        <div class="arrow">↓</div>
+        <div class="output-card"><b><span class="status-dot dot-ok"></span>Final Export</b><br><small>per-scene questions / answers / audit / summary + run-level by_subbench / by_type / split</small></div>
+        <div class="legend">
+          <span><i class="status-dot dot-ok"></i>框架可用</span>
+          <span><i class="status-dot dot-partial"></i>已有实现但生产约束不完整</span>
+          <span><i class="status-dot dot-missing"></i>尚未实现</span>
+        </div>
+      </div>
+      <p>MapAnything adapter 已把世界坐标点、相机坐标点、内外参、逐像素置信度、有效 mask 和稳定点序写入 NPZ sidecar；Fusion 据此从 SAM2 mask 生成 canonical point-index query。参考：<a href="https://github.com/facebookresearch/map-anything">facebookresearch/map-anything</a>。</p>
+    </section>
+
+    <section id="implementation">
+      <h2>3 · 当前代码进行到哪一步</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>阶段</th><th>当前实现</th><th>真实可用度</th><th>主要问题</th></tr></thead>
+        <tbody>
+          <tr><td>00_ingest</td><td>单图、多图、视频统一协议；固定帧号或 FFmpeg 确定性均匀抽帧；冻结 provenance；可导入初始资产 PLY 与两个题型 assignment</td><td><span class="badge ok">三形态实测</span></td><td>UrbanVideoBench 已实跑 140 帧样例；正式构建仍须确认抽帧索引与原点云生成帧同源。</td></tr>
+          <tr><td>10_visual</td><td>Qwen 图文总结/ontology；GroundingDINO 只提框；SAM2 出 mask；OneFormer mask 多数投票定正式类；DINOv2 相似度门控跨视图 ID；原视频全帧 SAM2 propagation；交通与洪涝静态事件规则</td><td><span class="badge partial">三形态实测</span></td><td>长导航视频实测中对象未跨 20 秒采样点持续出现；追踪收益、跨视 identity 与 UAV 类别精度仍需定量标定。</td></tr>
+          <tr><td>20_3d</td><td>固定本地 MapAnything revision；输出 PLY、dense per-view NPZ、intrinsics、camera pose、observer basis、point order、主/重复重建指标</td><td><span class="badge partial">三形态实测</span></td><td>现有 15 个 PLY 均缺 pixel↔point sidecar，需按场景重跑；绝对米制未做 UAV 域校准。</td></tr>
+          <tr><td>30_fusion</td><td>拒绝 bbox-only；SAM2 mask 按 dense sidecar lift 为精确点索引；写 query NPZ、centroid/extent、区域成员与跨模态 gate；query 角色跨实体/区域唯一并保留 O</td><td><span class="badge partial">三形态实测</span></td><td>多图/视频的几何关联、反投影 precision 与采样稳定性仍需扩大样本并可视化抽检。</td></tr>
+          <tr><td>40_metadata</td><td>Qwen3.5-35B-A3B 经本地 vLLM，关闭 thinking，strict JSON 完成场景总结与术语规范</td><td><span class="badge ok">实测通过</span></td><td>Qwen3.8 仅作为能力不足时的后备，当前无需切换。</td></tr>
+          <tr><td>50_facts</td><td>按可用实体/区域前提生成 15 类确定性事实；区域计数覆盖完整融合图；事件仅接收程序规则审计通过的状态；事件参与者即使不在默认前四实体中也会进入四选项</td><td><span class="badge ok">真实 15/15 facts</span></td><td>事件规则覆盖率、阈值与 hard negative 仍需在五数据集 pilot 上校准。</td></tr>
+          <tr><td>60_qa</td><td>稳定 ID、A-D 打乱、答案分离、Qwen rewrite/check、environment split、canonical query v1；LLM 请求只发送语言任务所需最小字段；assignment 最大流支持跨场景交换</td><td><span class="badge ok">三形态闭环</span></td><td>完整 1,500 场景的 15×200 全局求解尚未运行；answer check 是语言一致性门，不替代程序 gold 复算。</td></tr>
+          <tr><td>70_validation</td><td>题型/选项/答案、支持视图、map digest、PLY 点数、NPZ 索引唯一性与范围、A/B/O、observer basis、跨模态门禁</td><td><span class="badge partial">核心已实现</span></td><td>部分几何质量指标仍应由独立 validator 复算，而不能只读取 adapter 报告。</td></tr>
+          <tr><td>final / dataset</td><td>每场景及全局聚合；按 subbench/type/split 分桶；问题、答案、audit 和 query 资产分离；特殊着色点云转换器保持 point order，记录源/输出 digest、角色颜色、observer 与重叠策略</td><td><span class="badge ok">colored exporter 已实测</span></td><td>bbox/feature/token 转换器需按最终目标 3D LLM 接口实现；全量发布 provenance 需最终冻结。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout good"><strong>已验证：</strong>当前 27 个测试全部通过。50-scene 生产 pilot 最终为 50 scenes / 100 questions / 100 answers / 100 audits；原始 50 场首轮接受率为 42/50，自动 refill 三轮补齐 8 个有效场景，总尝试 62、拒绝 12。最终 100 个原 assignment ID 全部兑现，15 类 target/selected 逐项一致，72 个 slot 跨场景交换；15 类各 1 道真实 QA 的 colored-point-cloud contract 已通过；所有 GPU 窗口均停止 vLLM/专家服务并恢复保卡程序。</div>
+    </section>
+
+    <section id="data">
+      <h2>4 · 数据与本机环境现状</h2>
+      <h3>1.5K 初始资产已经就绪，三种媒体形态现已在协议层兼容</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>数据集</th><th>场景</th><th>源媒体形态</th><th>当前兼容性</th><th>需要补的预处理</th></tr></thead>
+        <tbody>
+          <tr><td>AirCopBench</td><td>300</td><td>62×2 图、200×3 图、13×5 图、25×6 图</td><td><span class="badge ok">真实多图通过</span></td><td>扩大样本，标定跨视图 ID、mask lift 和事件规则覆盖率。</td></tr>
+          <tr><td>AVIMath</td><td>300</td><td>单图</td><td><span class="badge ok">真实单图通过</span></td><td>继续扩到多场景，评估车辆/道路/建筑的语义与区域计数准确率。</td></tr>
+          <tr><td>FloodNet</td><td>300</td><td>单图</td><td><span class="badge ok">真实洪涝闭环通过</span></td><td>扩大样本，校准 water/building mask 邻接规则的误报、漏报和阈值。</td></tr>
+          <tr><td>LADI</td><td>300</td><td>单图</td><td><span class="badge ok">重选样例真实通过</span></td><td>早期森林/农田样例证据不足；从冻结 300 场景中用源正属性选择独立 pilot，住宅场景精确发布两题。正式资产未修改，规模运行仍靠自动 gate/交换。</td></tr>
+          <tr><td>UrbanVideoBench</td><td>300</td><td>单个 MP4 / scene</td><td><span class="badge ok">真实视频通过</span></td><td>已接入全帧 SAM2 propagation；需确认正式帧号与原点云同源，并标定长视频一帧实体证据策略。</td></tr>
+        </tbody>
+      </table></div>
+      <h3>服务器检查</h3>
+      <div class="grid-2">
+        <div class="card"><h3 class="ok">50-scene 本地切片</h3><ul>
+          <li><code>manifests/pilot-50.local.jsonl</code> 覆盖五数据集各 10 场景：30 单图、10 多图、10 视频；100 个 assignment 覆盖全部 15 类。</li>
+          <li>按引用下载 119 个文件：50 PLY、59 图片、10 视频，总计约 1.8 GiB；blob HEAD 预检与下载均为 0 缺失。</li>
+          <li>production doctor 通过：50 PLY 均有效，点数 126,560–8,275,479；不需要挂载全量 <code>/sftdata</code> 或 <code>/Pointcloud-VQA</code>。</li>
+          <li>50 个旧 PLY 都没有 MapAnything dense sidecar，因此真实融合时按需重建；15-scene contract 仍保留为 30 QA / 15 类各 2 的轻量回归。</li>
+        </ul></div>
+        <div class="card"><h3 class="ok">固定生产环境</h3><ul>
+          <li><code>.venvs/vllm-prod</code>：vLLM 0.28.0，Qwen TP4 已实测；checkpoint 固定 revision <code>59d61f3…</code>。</li>
+          <li><code>.venvs/visual-prod</code>：OneFormer、GroundingDINO、SAM2.1、DINOv2 均使用本地固定模型。</li>
+          <li><code>.venvs/mapanything-prod</code>：MapAnything 固定 revision <code>a1d87e9…</code>，已输出可 lift 的 dense sidecar。</li>
+          <li><code>configs/production.json</code> 与三服务 launcher 已可用；所有模型调用均离线读取本地 checkpoint。</li>
+        </ul></div>
+      </div>
+    </section>
+
+    <section id="outputs">
+      <h2>5 · 预期标注输出</h2>
+      <p>最终生产输出应保留当前分阶段目录，但 benchmark 层必须严格收敛为 <strong>1,500 scenes / 3,000 questions / 3,000 answers / 3,000 audits / 15 types×200</strong>。中间 metadata 可以多产，正式 QA 只能保留每场景 assignment 指定的两题。</p>
+      <div class="grid-2">
+        <div><h3>每场景目录</h3><pre>runs/production/scenes/&lt;scene-id&gt;/
+├── 00_ingest/scene.json
+├── 10_visual/metadata.json
+│   └── masks/ or mask references
+├── 20_3d/reconstruction.json
+│   ├── scene.ply / scene.npz
+│   └── cameras.json
+├── 30_fusion/scene_graph.json
+│   └── queries/
+│       ├── &lt;entity-or-region-id&gt;.npz
+│       └── query-index.json
+├── 40_metadata/scene_summary.json
+├── 50_facts/all.jsonl
+├── 60_qa/all_questions.jsonl
+├── 60_qa/all_answers.jsonl
+├── 70_validation/report.json
+├── final/questions.jsonl
+├── final/answers.jsonl
+├── final/audit.jsonl
+├── final/summary.json
+├── final/queries/&lt;qa-id&gt;/query.json
+└── state.json</pre></div>
+        <div><h3>全局发布目录</h3><pre>runs/production/dataset/
+├── questions.jsonl          # 3,000
+├── answers.jsonl            # 3,000，单独保存
+├── audit.jsonl              # 3,000
+├── summary.json
+├── by_subbench/
+│   ├── situated.jsonl       # 1,000
+│   ├── scene.jsonl          # 1,000
+│   └── event.jsonl          # 1,000
+├── by_type/
+│   └── &lt;15 files&gt;.jsonl     # each 200
+└── manifests/
+    ├── model_provenance.json
+    ├── prompt_versions.json
+    ├── license_provenance.json
+    └── rejected_scenes.jsonl</pre></div>
+      </div>
+      <h3>SelfBench 标准 3D query 资产</h3>
+      <pre>scenes/selfbench-scene-000001/
+├── scene.ply
+└── queries/
+    ├── vehicle-029.npz       # A：points 数组中的 int64 索引
+    ├── building-006.npz      # B
+    ├── person-017.npz        # O；O 也可以仅使用 coordinate
+    └── query.json            # 角色、局部坐标系、方向与 QA 引用</pre>
+      <p><code>scene.ply</code> 是不加提示色的原始完整点云；所有 <code>.npz</code> 索引必须指向同一个冻结点序。<code>query.json</code> 是模型无关的唯一输入契约，至少记录点云 digest、点序版本、A/B/O、坐标系、observer forward/up 和 QA ID。</p>
+      <h3>正式 query.json / question record 示例</h3>
+      <pre>{
+  "qa_id": "qa-&lt;stable-id&gt;",
+  "scene_id": "selfbench-scene-000001",
+  "assignment_id": "selfbench-scene-000001-q1",
+  "subbench": "situated",
+  "question_type_id": "0_3",
+  "question_type": "situated_pair_direction",
+  "visual_input": {
+    "items": [
+      {"view_id": "frame-000012", "image": "...jpg", "bbox": [x1,y1,x2,y2], "mask": "...npz"}
+    ]
+  },
+  "pointcloud_input": {
+    "schema_version": "selfbench-query-v1",
+    "map_path": ".../scene.ply",
+    "map_digest": "sha256:&lt;digest&gt;",
+    "point_order_id": "mapanything-output-v1",
+    "coordinate_frame": "selfbench_world_v1",
+    "queries": {
+      "A": {
+        "entity_id": "vehicle-029",
+        "point_index_path": "queries/vehicle-029.npz"
+      },
+      "B": {
+        "entity_id": "building-006",
+        "point_index_path": "queries/building-006.npz"
+      },
+      "O": {
+        "entity_id": "person-017",
+        "point_index_path": "queries/person-017.npz",
+        "coordinate": [12.4, -3.1, 1.7],
+        "forward_vector": [0.82, 0.13, 0.56],
+        "up_vector": [0.0, 0.0, 1.0]
+      }
+    }
+  },
+  "question": "在观察者 O 的局部坐标系中，对象 B 位于对象 A 的哪个方向？",
+  "options": {"A":"前方", "B":"右方", "C":"后方", "D":"左方"},
+  "cross_modal_checks": {
+    "passed": true,
+    "support_views": 2,
+    "projection_precision": 0.91,
+    "mask_coverage": 0.84,
+    "repeat_center_drift": 0.018,
+    "sampling_stable": true
+  },
+  "split": "test"
+}</pre>
+      <div class="diagram">
+        <div class="input-hub"><b>SelfBench canonical query</b><br><small>scene.ply + point-index NPZ + query.json</small></div>
+        <div class="arrow">↓ 只读轻量转换器；记录 converter version 与输出 digest</div>
+        <div class="streams">
+          <div class="lane"><div class="lane-title">显式空间提示</div><div class="flow">
+            <div class="node"><b>Colored Point Cloud · 已实现</b><small>有 point indices 的 A/B/C… 使用固定无歧义颜色，未查询点保留原色；仅有坐标的 O 保存在 conversion manifest 中，不注入虚假点</small></div>
+            <div class="node"><b>3D BBox Prompt</b><small>由 query points 计算 axis-aligned/oriented bbox，并标明方法</small></div>
+          </div></div>
+          <div class="lane"><div class="lane-title">模型原生提示</div><div class="flow">
+            <div class="node"><b>Point Feature</b><small>为每点追加 role one-hot / query channel</small></div>
+            <div class="node"><b>Model Token</b><small>按目标 3D LLM tokenizer/encoder 转换为专用 token</small></div>
+          </div></div>
+        </div>
+        <div class="arrow">↓</div>
+        <div class="output-card"><b>模型专用 export</b><br><small>永远是派生产物；不得改变 canonical scene.ply、point indices 或 gold answer</small></div>
+      </div>
+      <h3>答案与 audit 必须分离</h3>
+      <div class="grid-2">
+        <pre>{
+  "qa_id": "qa-&lt;stable-id&gt;",
+  "answer": "B",
+  "answer_value": "right",
+  "fact_id": "fact-&lt;stable-id&gt;"
+}</pre>
+        <pre>{
+  "qa_id": "qa-&lt;stable-id&gt;",
+  "source_scene": "selfbench-scene-000001",
+  "evidence_2d": ["frame-000012/mask-17"],
+  "evidence_3d": ["entity-A.npz", "entity-B.npz"],
+  "checks": {
+    "schema": "pass", "2d": "pass", "3d": "pass",
+    "cross_modal": "pass", "answer": "pass", "quota": "pass"
+  },
+  "models": {
+    "visual": "&lt;model+revision&gt;",
+    "reconstruction": "facebook/map-anything@&lt;revision&gt;",
+    "llm": "&lt;model+prompt-version&gt;"
+  }
+}</pre>
+      </div>
+    </section>
+
+    <section id="gaps">
+      <h2>6 · 距离完整端到端实机还缺什么</h2>
+      <div class="grid-2">
+        <div class="card"><h3><span class="priority p0">P0</span>多形态真实 Pilot</h3><ul class="checklist">
+          <li><strong>已覆盖五数据集：</strong>AVIMath、AirCopBench、UrbanVideoBench、FloodNet、LADI 均完成至少一个真实闭环。LADI 早期森林/农田样例仍保留为 rejection case，后续自动运行不得依赖人工挑图。</li>
+          <li><strong>已实现：</strong>视频对原 MP4 全帧运行 SAM2 propagation，并保存 seed、关键帧、拒绝原因和 accepted track 审计；下一步统计不同采样间隔下的追踪收益。</li>
+          <li>确认 UrbanVideoBench 的抽帧索引与原点云生成帧完全一致，不能只依赖默认均匀抽帧。</li>
+          <li>可视化抽检 2D mask↔3D query↔回投，记录每个数据集的失败模式和 rejection reason。</li>
+          <li><strong>已真实验证：</strong>50 个有效生产场景导出 100 QA，72 个 assignment token 跨场景交换后 15 类 target/selected 逐项精确一致；completion gate 同时验证原始 assignment ID、问题/答案/audit 数量与 QA ID 集。</li>
+        </ul></div>
+        <div class="card"><h3><span class="priority p0">P0</span>模型质量与领域标定</h3><ul class="checklist">
+          <li>OneFormer 类别在 UAV 五数据集上做小规模混淆矩阵；保留原类、映射类与 vote ratio。</li>
+          <li>GroundingDINO 继续只作 proposal；测量 thing/stuff、面积门和同类 mask-IoU 去重的误杀/漏检。</li>
+          <li>DINOv2 跨视图阈值以 ID switch、merge/split 指标校准；不能把 cosine 0.78 当通用真值。</li>
+          <li>MapAnything 做多视场景、重复重建和点云回投实验；绝对米制题在 UAV 域校准前继续禁用。</li>
+        </ul></div>
+        <div class="card"><h3><span class="priority p0">P0</span>几何与 query 契约</h3><ul class="checklist">
+          <li>用多图/视频实测冻结的坐标系、cam2world convention、intrinsics 与 resize/crop 变换。</li>
+          <li>旧裸 PLY 继续禁止直接 lift；必须存在同源 dense sidecar，或重跑 MapAnything。</li>
+          <li><strong>已冻结：</strong>内部统一使用完整 <code>scene.ply</code> + 每个角色的 point-index <code>.npz</code> + <code>query.json</code>；着色点、3D bbox、额外 feature 和专用 token 仅由模型转换器派生。</li>
+          <li><strong>已实现：</strong><code>selfbench-query-v1</code> writer/validator 冻结点序与 SHA-256，并校验索引、A/B/O 与 observer basis。</li>
+          <li><strong>已实现：</strong>首个只读 colored-point-cloud 参考转换器；派生文件输出到独立目录，保持点顺序和非 RGB 字段，并保存 converter version、源/输出 digest、角色颜色和重叠审计。下一步仅在选定目标 3D LLM 后补对应 bbox/feature/token 转换器。</li>
+          <li>对 primary/repeat reconstruction 和 16K/32K/64K 点采样做真实一致性实验。</li>
+        </ul></div>
+        <div class="card"><h3><span class="priority p1">P1</span>自动质量控制</h3><ul class="checklist">
+          <li>继续加深 provider 嵌套字段、shape、ID 引用与数值范围校验；MapAnything 输出 shape 已有服务端硬门。</li>
+          <li><strong>已实现核心：</strong>PLY/NPZ/query 文件、点数、digest 与索引范围真实读取；mask/schema 仍可进一步统一。</li>
+          <li>按配置阈值独立重算 precision、coverage、drift、extent ratio，而不是信任 adapter 的 <code>passed</code>。</li>
+          <li>单次 run 已禁止错误 assignment；完整 1.5K 发布前增加最终 1,500/3,000/15×200 独立 gate。</li>
+          <li>审计字段继续从实测结果生成；补齐模型、prompt、输入与转换器 digest 的发布级汇总。</li>
+        </ul></div>
+        <div class="card"><h3><span class="priority p1">P1</span>题目与事件质量</h3><ul class="checklist">
+          <li>基于现有候选映射完成五数据集统一对象/区域 ontology，并用真实样例做覆盖率审计。</li>
+          <li><strong>已实现原则：</strong>事件必须由可复算规则确认；现含道路/行人/车辆与洪涝影响基础设施规则，下一步扩充横道、拥堵等可观测规则。</li>
+          <li>把“3D 中心距离”等措辞改为 modality-neutral，同时保持金答案来自 3D fact。</li>
+          <li>生成语义合理的 hard negatives，避免固定 bus/motorcycle/building 模板。</li>
+          <li>让 40_metadata 的 summary/normalized vocabulary 真正进入 Facts/QA，或删除无效旁路。</li>
+        </ul></div>
+        <div class="card"><h3><span class="priority p2">P2</span>规模化运行工程</h3><ul class="checklist">
+          <li>当前服务已按 GPU 拆分并由单场景串行 runner 调度；在提高并发前做吞吐、显存与排队 profiling。</li>
+          <li>记录模型 revision、checkpoint hash、prompt version、代码 commit 和输入 digest。</li>
+          <li>恢复时校验 manifest/artifact digest；当前仅 config digest 不足以检测图片变化。</li>
+          <li>建立失败重试、自动降批、OOM 恢复、耗时/显存/磁盘监控与最终 rejection report。</li>
+          <li><strong>已实现生命周期封装：</strong>GPU window 限时、拒绝误杀外部任务、全进程组回收、显存清空验证和 thinking 恢复；仍需纳入长期运行监控。</li>
+        </ul></div>
+      </div>
+      <h3>已冻结的模型职责</h3>
+      <p>以下职责结合本轮决策与你提供的既有跑通记录确定。这里区分“正式证据来源”和“候选/交叉检查”，避免一个模型的错误被同一模型自己证明。</p>
+      <div class="scroll"><table>
+        <thead><tr><th>环节</th><th>主模型与正式职责</th><th>补充模型</th><th>禁止事项</th></tr></thead>
+        <tbody>
+          <tr><td>VLM / LLM</td><td><strong>Qwen3.5-35B-A3B</strong>：图像/多帧总结、候选 ontology、strict JSON metadata、QA 语言化与格式复核</td><td>若 pilot 不足，优先对照 Qwen3.8-27B</td><td>不得凭语言常识写入 gold；不得替代几何/规则计算</td></tr>
+          <tr><td>正式 category</td><td><strong>OneFormer ADE20K Swin-L</strong>：区域语义及实例 mask 内多数投票</td><td>Qwen3.5 给候选词和语境复核</td><td>不得声称已具备 UAV 高精度；需保存原类、映射类、vote ratio</td></tr>
+          <tr><td>实例定位</td><td><strong>GroundingDINO Base</strong> 只提 proposal box；<strong>SAM2.1 Base+</strong> 将框变为 mask</td><td>Grounded-SAM-2 复用已有组合链；SAM2 视频传播已接入，质量收益仍需扩大验收</td><td>GroundingDINO phrase/score 不得直接写正式 category</td></tr>
+          <tr><td>跨视角身份</td><td>几何回投 + mask overlap 为主</td><td>DINOv2 embedding；视频可用 CoTracker3 作辅助</td><td>CoTracker 未完成 UAV 验证且为 NC，不得单独决定 identity gold</td></tr>
+          <tr><td>3D 主干</td><td><strong>现成点云优先</strong>；sidecar 不全则对同源帧重跑 <strong>MapAnything</strong></td><td>VGGT-Ω 可作相对几何备选</td><td>裸 PLY 不能假定具备 pixel↔point 对应；未校准输出不得作为绝对米制真值</td></tr>
+          <tr><td>深度第二意见</td><td>不直接产 gold</td><td>单图用 MoGe-3 / DA3Metric；多图用 DA3-LARGE-1.1</td><td>域校准前不得生成绝对米制 target；必须记录许可与 revision</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout good"><strong>用途已冻结为纯学术研究：</strong>VGGT-Ω、DA3-LARGE-1.1、CoTracker3 等含非商业限制的模型可以进入研究链路与第二意见通道。仍需为每个产物保存模型、revision、许可证和派生关系，并逐项遵守署名、非商业及再分发条款；“学术使用”不会自动免除具体许可证义务。</div>
+      <h3>四个生产 Adapter：现在是什么意思</h3>
+      <p>Adapter 是 Pipeline 与模型之间的“驱动程序”。四个驱动现已实现并完成真实单图、多图、视频闭环；表中的“待完成”指质量/覆盖率验收，而不是仍为空函数。</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Adapter</th><th>它要做的事</th><th>当前状态</th><th>需要的输入/输出</th></tr></thead>
+        <tbody>
+          <tr><td>Visual</td><td>看图片/视频，找对象和区域，给 bbox/mask、跨视图 ID、事件候选</td><td><span class="badge partial">三形态实测</span></td><td>SAM2 全帧视频传播已接入；待做 UAV 领域精度与追踪收益评估</td></tr>
+          <tr><td>Reconstruction</td><td>运行 MapAnything，得到点云、相机、置信度与逐像素点对应</td><td><span class="badge partial">三形态实测</span></td><td>待补尺度、坐标与 UAV 域验证</td></tr>
+          <tr><td>Fusion</td><td>把“图里这个对象的 mask”对应到“点云里的这些点”，并生成 query NPZ</td><td><span class="badge partial">三形态实测</span></td><td>待补更多多视关联、回投可视化与阈值标定</td></tr>
+          <tr><td>LLM</td><td>grounded summary、统一术语、问题改写和语言一致性复核</td><td><span class="badge ok">实测通过</span></td><td>最小字段请求已解决长上下文问题；首轮关闭 thinking，能力不足时再做 Qwen3.8 对照</td></tr>
+        </tbody>
+      </table></div>
+      <h3 id="decisions">已拍板的决策</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>决策</th><th>冻结方案</th><th>落地约束</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>3D 几何来源</td><td>优先复用现有点云；sidecar/质量不足允许重跑 MapAnything</td><td>必须同源帧、保留相机/置信度/pixel↔point；失败时不能硬复用裸 PLY</td><td><span class="badge ok">已拍板</span></td></tr>
+          <tr><td>视觉模型栈</td><td>Qwen3.5 VLM + GroundingDINO + SAM2；正式类别由 OneFormer mask 多数投票</td><td>DINO 只提框，SAM2 出边界，VLM 提语义候选</td><td><span class="badge ok">已拍板</span></td></tr>
+          <tr><td>LLM 部署</td><td>本地 vLLM 部署 Qwen3.5-35B-A3B，pilot 关闭 thinking</td><td>请求传 <code>chat_template_kwargs.enable_thinking=false</code>；输出 strict JSON</td><td><span class="badge ok">已拍板</span></td></tr>
+          <tr><td>模型升级</td><td>先基准 Qwen3.5；能力不达标再测试 Qwen3.8</td><td>本机首选可部署的 Qwen3.8-27B 作公平对照，不直接跳到超大版本</td><td><span class="badge ok">已拍板</span></td></tr>
+          <tr><td>输入与切片</td><td>兼容单图/多图/视频；先下载 15-scene 小切片</td><td>每数据集约 3 场景，覆盖 15 类型；视频帧必须与点云同源</td><td><span class="badge ok">已拍板</span></td></tr>
+          <tr><td>指定题型不可生成</td><td>不编造、不降低证据标准；跨场景自动交换题型</td><td>最终仍须每场景 2 题、每类 200、总计 3,000</td><td><span class="badge ok">已拍板</span></td></tr>
+          <tr><td>事件 gold</td><td>VLM 提案 + 显式规则重算；交通违规/行人安全可纳入</td><td>只收证据可观测、规则可复算的状态；保存 rule/evidence/threshold/result</td><td><span class="badge ok">方向已定</span></td></tr>
+          <tr><td>3D LLM 输入契约</td><td>内部保存完整点云 + A/B/O point-index NPZ + 模型无关 query.json</td><td>按目标模型导出着色点云、3D bbox、point feature 或专用 token；标准资产不可被转换器覆盖</td><td><span class="badge ok">已拍板</span></td></tr>
+          <tr><td>使用与许可</td><td>SelfBench 仅用于学术研究</td><td>允许研究链路使用 NC 模型，但必须记录并遵守每个模型的具体许可证和再分发限制</td><td><span class="badge ok">已拍板</span></td></tr>
+        </tbody>
+      </table></div>
+      <h3>“可审计 gold answer”到底是什么意思</h3>
+      <p><strong>不是让另一个 LLM 再投一次票。</strong>它指任何人拿到冻结的对象、mask、3D query、区域和规则参数后，都能用普通程序重新计算出同一个答案；同时能追溯答案用了哪张图、哪些点、哪条规则和哪个阈值。VLM/LLM 可以提出“这里可能有车辆压占人行横道”，但只有规则计算通过后才能成为 gold。</p>
+      <div class="grid-2">
+        <div class="card"><h3>可成为静态 gold 的例子</h3><ul>
+          <li><strong>crosswalk_blocked：</strong>车辆 3D footprint 与人行横道区域重叠率超过冻结阈值。</li>
+          <li><strong>vehicle_on_sidewalk：</strong>车辆 query 的多数地面接触点落在人行区域。</li>
+          <li><strong>pedestrian_in_drivable_area：</strong>行人脚点落在可行驶区域，且语义/几何双重通过。</li>
+          <li><strong>pedestrian_proximity_risk：</strong>行人在道路内且与最近车辆的尺度归一化间距低于阈值。</li>
+          <li><strong>safe_region_presence：</strong>行人位于 sidewalk/crosswalk/safe-zone，且未触发冲突规则。</li>
+        </ul></div>
+        <div class="card"><h3>静态图/静态点云不能直接证明</h3><ul>
+          <li>闯红灯、逆行、超速、正在横穿等需要时间、航向或信号灯状态的结论。</li>
+          <li>“一定会碰撞”“正在移动”这类未来或动态判断。</li>
+          <li>缺少当地法规/标志证据时，不能把几何异常直接表述为法律意义的“违法”。</li>
+          <li>米制尺度未校准前，不能用“距车辆 1.5m”作为 gold 阈值；先用拓扑或对象尺度归一化规则。</li>
+        </ul></div>
+      </div>
+      <h3>推荐的 audit record</h3>
+      <pre>{
+  "qa_id": "qa-...",
+  "gold_rule": {
+    "rule_id": "pedestrian_proximity_risk_v1",
+    "inputs": ["person-017.npz", "vehicle-029.npz", "drivable-003.npz"],
+    "facts": {"inside_drivable": true, "normalized_gap": 0.42},
+    "thresholds": {"max_normalized_gap": 0.50},
+    "result": "unsafe_geometric_state"
+  },
+  "evidence_2d": ["frame-12/mask-17", "frame-12/mask-29"],
+  "evidence_3d": ["person-017.npz", "vehicle-029.npz"],
+  "recompute": "selfbench.rules.traffic:pedestrian_proximity_risk_v1"
+}</pre>
+      <p>因此，用户提出的“车辆是否违规、行人所处位置是否安全”是合适方向，但建议 benchmark 用<strong>定义明确的几何状态名</strong>（如“车辆压占人行横道”“行人处于道路近车风险区”），只有当数据中还存在信号灯、标志、车道方向和时间证据时，才升级成法规或动态事件结论。</p>
+      <h3>8×A100 40G 已验证分卡（单场景生产 smoke）</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>GPU</th><th>服务/任务</th><th>理由</th></tr></thead>
+        <tbody>
+          <tr><td>0–3</td><td>Qwen3.5-35B-A3B vLLM，TP=4，16K/32K context 起步，低并发</td><td>35B 是总参数量，A3B 只表示每 token 激活约 3B，并不等于权重只占 3B；TP2 对 40G 容量过紧。先 TP4 做图文与 JSON，OOM 时降并发/长度，仍不足再 TP8。</td></tr>
+          <tr><td>4</td><td>OneFormer + GroundingDINO + SAM2 + DINOv2 常驻同一 Visual Service</td><td>已完成真实单图、多图、视频及 FloodNet 洪涝规则；视觉专家在一个进程内按阶段串行推理。</td></tr>
+          <tr><td>5</td><td>MapAnything 主/重复重建</td><td>已输出 dense sidecar 与稳定性指标；处理裸 PLY 或 sidecar 不合格场景。</td></tr>
+          <tr><td>6–7</td><td>空闲/后续第二意见</td><td>当前 smoke 未占用；可在 profiling 后给第二重建 worker 或验证模型。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout good"><strong>生命周期已实测：</strong>外层 <code>gpu_inference_window.py</code> 只允许停止精确匹配的 <code>/blob/thinking.py</code>，把生产 launcher 及 vLLM workers 放入独立进程组；成功、失败、超时或中断都回收整组。最后的 refill-r3 窗口中 vLLM、Visual、MapAnything 全部停止，GPU workload PID 清零，随后 <code>/blob/thinking.py</code> PID 1441235 重新占卡；看门狗 PID 1164180 持续运行。vLLM 绝不作为空闲保卡服务。</div>
+    </section>
+
+    <section id="roadmap">
+      <h2>7 · 推荐落地顺序与 Definition of Done</h2>
+      <div class="roadmap">
+        <div class="step"><b>Phase 1A · 切片与契约（完成）</b><span>五数据集各 3 场景，覆盖 9 单图、3 多图、3 视频；39 个引用文件落地。15-scene contract run 产出 30 QA、15 类各 2，初始资产与 canonical query 已接通。</span></div>
+        <div class="step"><b>Phase 1B · 真实模型 Pilot（进行中）</b><span>五数据集与单图、多图、视频真实闭环均已有通过样例，SAM2 propagation 已接通；UrbanVideoBench↔AirCopBench 两场景真实候选交换保持了每场景 2 题与全局配额。下一步校准跨视 ID、2D↔3D 门限、长视频策略和事件规则。</span></div>
+        <div class="step"><b>Phase 2 · 50-scene pilot（已完成）</b><span>50 accepted / 100 QA，62 attempts / 12 rejections；三轮同数据集 reserve 自动补位并保留原始 assignment ledger，72 次 slot 交换后完成 15 类精确配额。</span></div>
+        <div class="step"><b>Phase 2B · 审计与 3D 转换（已完成）</b><span>质量报告覆盖全部 62 次尝试；首个着色点云转换器已完成 15 类各 1 题的真实 contract。阈值保持不变，下一步用外部 LiDAR/control 子集做尺度校准。</span></div>
+        <div class="step"><b>Phase 3 · Full build</b><span>1,500 场景全量运行，发布 3,000 QA、独立答案、audit、model provenance 与 rejected scenes。</span></div>
+      </div>
+      <h3>完整端到端完成标准</h3>
+      <ul>
+        <li><strong>已满足：</strong>production config 不含 demo provider；<code>selfbench doctor</code> 对 15-scene 本地 manifest 与 adapters 通过。</li>
+        <li><strong>已满足前半：</strong>五个数据集均至少完成一个真实场景；仍需把 2D mask↔3D query↔回投可视化抽检固化为批量报告。</li>
+        <li>每场景恰好两题；最终 1,500 scene、3,000 QA、每类 200，无空题场景和无证据题。</li>
+        <li>所有 gold answer 可从冻结 fact 重算；LLM 改写前后答案一致。</li>
+        <li>同一 seed、代码 commit、模型 revision 和输入 digest 可重建同一 ID/选项/答案。</li>
+        <li>canonical query v1 loader 能直接读取完整点云、A/B/O 索引和 observer basis；至少一个 3D LLM 转换器能无人工补字段地产生模型输入。</li>
+      </ul>
+    </section>
+
+    <section id="evidence">
+      <h2>8 · 本次审计依据</h2>
+      <ul>
+        <li>逐文件检查并实跑：providers、runner、全部 stages、四个生产 adapters、GPU window、服务 launcher、配置与测试。</li>
+        <li>执行：<code>python -m unittest discover -s tests</code>，27/27 通过；覆盖单/多图、真实小 MP4、空证据失败关闭、超量 query 角色唯一性、非 top-4 Event participant、跨批累计 rejection、同数据集 refill、最终 completion ledger、洪涝 Event、LLM 最小字段、canonical query、colored PLY 转换、质量审计与 GPU 生命周期。</li>
+        <li>15-scene contract run：15 scenes / 30 QA / 15 types×2 / no failures；证明 assignment 与输出契约闭环。</li>
+        <li>真实 LADI 单图完成技术闭环，但因 thing/stuff 重复 proposal 被质量审计拒绝；随后加入类别、面积和 mask-IoU 门。</li>
+        <li>重选的真实 LADI pilot <code>runs/pilot-real-ladi-001119-v1</code>：仅按引用下载 1 PNG + 1 PLY；MapAnything 172,914 点且 repeat stable，融合 16 实体/3 区域、生成 9 类候选，并精确发布 <code>0_0 + 1_0</code>。该 pilot 选样不修改冻结 1.5K 资产。</li>
+        <li>真实 AVIMath 单图运行 <code>runs/pilot-real-001248-v4</code>：production exit 0、validation ok、MapAnything 143,929 点且 repeat stable，最终两题与 assignment 一致。</li>
+        <li>真实 AirCopBench 六视图运行 <code>runs/pilot-real-multi-000414-v1</code>：MapAnything 890,643 点且 repeat stable，融合 car/tree、6 区域和 normal-traffic event，生成 9 类候选并精确发布指定 2 题。</li>
+        <li>真实 UrbanVideoBench 运行 <code>runs/pilot-real-video-000246-v4</code>：140 帧视频均匀取 8 个 MapAnything key views，全帧 SAM2 propagation 已执行；融合 30 实体、4 区域，生成/校验 10 类 QA。因无可审计 Event，原 <code>2_1 + 0_3</code> 计划只匹配 1/2，run-level 按设计失败关闭。</li>
+        <li>真实跨场景 assignment smoke <code>runs/real-assignment-exchange-smoke-v1/report.json</code>：直接读取上述 UrbanVideoBench 与 AirCopBench 的真实候选；Urban 缺 <code>2_0</code>、AirCop 缺 <code>0_1</code>，最大流交换两个 slot 后仍严格得到 2 scenes / 4 QA、每场景 2 题，<code>0_1/0_3/2_0/2_2</code> 各 1，question/answer/audit ID 集一致。</li>
+        <li>50-scene Phase-2 资产：<code>manifests/pilot-50.local.jsonl</code> 与 fetch report 记录 119/119 文件成功、0 失败；doctor 核验 50 scenes / 100 assignments / 15 types，媒体与 PLY 均无缺失。</li>
+        <li>真实生产 run <code>runs/pilot50-batch01</code>：原始 50 场首轮接受 42，按首轮数据集计 AVIMath 10/10、UrbanVideoBench 10/10、AirCop 7/10、FloodNet 7/10、LADI 8/10；refill-r1/r2/r3 从冻结 reserve 同数据集自动补齐，最终累计 62 attempts / 50 completed / 12 rejected。</li>
+        <li>最终 <code>dataset/completion.json</code>：50 scenes / 100 questions / 100 answers / 100 audits，100 个原 assignment ID 精确一致，15 类 target/selected 配额精确一致，QA ID 三表一致，状态 <code>completed_with_rejections</code>；<code>dataset/rejections.jsonl</code> 保留全部 12 个失败尝试。</li>
+        <li>质量审计 <code>runs/pilot50-batch01/quality/quality_audit.html</code> / <code>quality_audit.json</code>：62 次尝试总通过率 80.65%，首轮 42/50（84%）；多图 10/15、单图 30/37、视频 10/10。通过场景的 projection precision 场景中位数再跨场景统计为 0.9697，mask coverage 为 0.9485；报告明确禁止据此自动放宽阈值。</li>
+        <li>3D 输入转换 contract <code>runs/pilot50-batch01/model_inputs/colored-pointcloud-contract15</code>：15 类各 1 道真实题，覆盖三个 subbench 共 11 场景，输出约 102 MiB；每份 <code>conversion.json</code> 可追溯 canonical query、map digest、colored map digest、point order、observer 和角色重叠。</li>
+        <li>真实 FloodNet 运行 <code>runs/pilot-real-flood-001165-v1</code>：MapAnything 170,254 点且 repeat stable；水域占比 0.1803，两个 building 实例与 water mask 接触比为 0.1135/0.0969，通过 <code>flood-mask-adjacency-v1</code>；原 Qwen 闭环以 14 类候选 validation 通过并精确发布 <code>1_2 + 2_0</code> 两题。修复非 top-4 participant 后，在同一冻结融合图上纯 CPU 重建 facts 得到 15/15 类，其中 <code>2_1</code> 正确 participant <code>entity-015</code> 与三个干扰项均有真实 query 资产；该补充尚未重跑 Qwen 最终 QA。</li>
+        <li>视频 QA 曾因 30 实体产生的 query label <code>O/W/X/Y/Z</code> 冲突而失败；现已冻结跨实体/区域唯一标签并保留观察者 <code>O</code>，高实体数回归测试已加入。</li>
+        <li>Qwen rewrite 请求曾携带完整视觉/点云审计导致 32K 上下文溢出；现只发送 <code>qa_id/question/options</code>，该 10 题请求由 105,013 bytes 降到 2,887 bytes并真实推理通过。</li>
+        <li>AVIMath 视觉输出 23 个实体、6 个区域；后续 CPU recheck 把 A–D 优先为四辆车，并修正区域计数为完整融合图计数，已有回归测试锁定。</li>
+        <li>15-scene 回归切片为 39 文件/约 700 MiB；当前 50-scene Phase-2 切片为 119 文件/约 1.8 GiB，均无需下载全量 <code>/sftdata</code> 与 <code>/Pointcloud-VQA</code>。</li>
+        <li>最近成功 GPU 窗口报告：所有服务已停止、workload GPU PID 清零、<code>/blob/thinking.py</code> 已恢复；看门狗运行并识别 inference pause file。</li>
+        <li>官方能力核对：<a href="https://huggingface.co/Qwen/Qwen3.5-35B-A3B">Qwen3.5-35B-A3B</a>、<a href="https://huggingface.co/collections/Qwen/qwen38">Qwen3.8 collection</a>、<a href="https://github.com/facebookresearch/map-anything">MapAnything</a>、<a href="https://github.com/facebookresearch/sam2">SAM 2</a>、<a href="https://github.com/IDEA-Research/GroundingDINO">Grounding DINO</a>。</li>
+        <li>模型表中的本地质量状态与许可证判断来自用户提供的既有实验记录；正式发布前仍需固定 checkpoint revision 并逐项复核 license 文件。</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="shell">SelfBench Auto Pipeline Readiness · audit 2026-08-31 · standalone HTML</footer>
+</body>
+</html>

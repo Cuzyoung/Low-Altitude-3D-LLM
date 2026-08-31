@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "seed": 20260831,
+  "providers": {
+    "visual": {
+      "backend": "http",
+      "url": "http://127.0.0.1:8010/invoke",
+      "timeout_seconds": 7200
+    },
+    "reconstruction": {
+      "backend": "http",
+      "url": "http://127.0.0.1:8011/invoke",
+      "timeout_seconds": 14400
+    },
+    "fusion": {
+      "backend": "command",
+      "command": [
+        ".venvs/mapanything-prod/bin/python",
+        "adapters/fusion_adapter.py",
+        "--task", "{task}", "--request", "{request}", "--output", "{output}"
+      ],
+      "timeout_seconds": 7200
+    },
+    "llm": {
+      "backend": "command",
+      "command": [
+        "python3",
+        "adapters/qwen_vllm_adapter.py",
+        "--task", "{task}", "--request", "{request}", "--output", "{output}"
+      ],
+      "timeout_seconds": 1800,
+      "env": {
+        "SELFBENCH_VLLM_URL": "http://127.0.0.1:8000/v1",
+        "SELFBENCH_QWEN_MODEL": "Qwen/Qwen3.5-35B-A3B",
+        "SELFBENCH_VLLM_TIMEOUT": "900",
+        "SELFBENCH_QWEN_MAX_TOKENS": "4096"
+      }
+    }
+  },
+  "inputs": {
+    "single_image_min_support_views": 1,
+    "multi_image_min_support_views": 2,
+    "video_min_support_views": 1,
+    "video_frame_count": 8,
+    "video_timeout_seconds": 900
+  },
+  "thresholds": {
+    "min_support_views": 2,
+    "min_projection_precision": 0.80,
+    "min_mask_coverage": 0.50,
+    "max_repeat_center_drift": 0.03,
+    "min_extent_ratio": 0.80,
+    "max_extent_ratio": 1.25,
+    "sample_sizes": [16000, 32000, 64000]
+  },
+  "qa": {
+    "rewrite_with_llm": true,
+    "llm_answer_check": true,
+    "max_per_type_per_scene": 1,
+    "language": "zh-CN"
+  }
+}

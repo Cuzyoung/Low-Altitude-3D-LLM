@@ -12,6 +12,10 @@ htmlcov/
 # Pipeline-generated manifests, run artifacts, and provider logs.
 annotation_pipeline/manifests/
 annotation_pipeline/runs/
+annotation_pipeline/.venvs/
+annotation_pipeline/model_cache/
+annotation_pipeline/pilot_data/
+annotation_pipeline/pilot50_data/
 *.request.json
 *.response.json
 *.stdout.log

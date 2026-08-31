@@ -15,4 +15,10 @@ def run(ctx: StageContext) -> None:
     missing = REQUIRED_KEYS - set(result)
     if missing:
         raise ValueError(f"visual provider response missing: {sorted(missing)}")
+    result["input_provenance"] = {
+        "media_type": scene["media_type"],
+        "source_video": scene.get("video"),
+        "video_frame_manifest": scene.get("video_frame_manifest"),
+        "required_support_views": scene["required_support_views"],
+    }
     write_json(ctx.stage_file("visual", "metadata.json"), result)

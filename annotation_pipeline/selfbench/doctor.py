@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from selfbench.config import load_config
+from selfbench.models import QUESTION_TYPE_IDS
+from selfbench.ply import inspect_ply
 from selfbench.runner import load_manifest
 
 
@@ -36,7 +38,7 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
         if backend == "demo":
             item["note"] = "contract smoke only; does not run a real model"
             warnings.append(f"providers.{name}: demo backend")
-        else:
+        elif backend == "command":
             command = _command_parts(provider["command"])
             executable = command[0]
             resolved = shutil.which(executable)
@@ -57,32 +59,97 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
                 errors.append(f"providers.{name}: adapter file not found: {missing_files}")
                 item["ready"] = False
             item["adapter_files_missing"] = missing_files
+        else:
+            item["url"] = provider["url"]
+            item["note"] = "persistent service endpoint; doctor does not load the model"
         provider_report[name] = item
 
     manifest_report = None
     if manifest_path is not None:
         try:
             scenes = load_manifest(manifest_path)
-            missing_images = [
-                image
+            missing_media = [
+                value
                 for scene in scenes
-                for image in scene.images
-                if not Path(image).is_file()
+                for value in (*scene.images, *((scene.video,) if scene.video else ()))
+                if not Path(value).is_file()
             ]
-            if missing_images:
-                errors.append(f"manifest: {len(missing_images)} image path(s) do not exist")
-            single_view = sum(len(scene.images) < 2 for scene in scenes)
-            if single_view:
+            if missing_media:
+                errors.append(f"manifest: {len(missing_media)} media path(s) do not exist")
+            single_view = sum(len(scene.images) == 1 for scene in scenes)
+            video_scenes = sum(scene.video is not None for scene in scenes)
+            if video_scenes:
+                for executable in ("ffmpeg", "ffprobe"):
+                    if shutil.which(executable) is None:
+                        errors.append(f"manifest: video input requires {executable}")
+            pointclouds = []
+            missing_pointclouds = []
+            invalid_pointclouds = []
+            sidecars = 0
+            assignment_type_ids = []
+            expects_pointcloud = any(
+                "pointcloud_path" in (scene.metadata or {})
+                or (scene.metadata or {}).get("initial_asset_version")
+                for scene in scenes
+            )
+            for scene in scenes:
+                metadata = scene.metadata or {}
+                raw_pointcloud = str(metadata.get("pointcloud_path", "")).strip()
+                if not raw_pointcloud:
+                    if expects_pointcloud:
+                        missing_pointclouds.append(f"{scene.scene_id}:<unset>")
+                    continue
+                pointcloud = Path(raw_pointcloud)
+                if not pointcloud.is_file():
+                    missing_pointclouds.append(str(pointcloud))
+                else:
+                    try:
+                        pointclouds.append(inspect_ply(pointcloud))
+                    except ValueError as exc:
+                        invalid_pointclouds.append(str(exc))
+                explicit_sidecar = metadata.get("reconstruction_sidecar")
+                candidates = [Path(explicit_sidecar)] if explicit_sidecar else [
+                    pointcloud.with_suffix(".reconstruction.json"),
+                    pointcloud.with_suffix(".sidecar.json"),
+                ]
+                sidecars += int(any(path.is_file() for path in candidates))
+                assignments = list(metadata.get("question_assignments") or [])
+                assignment_type_ids.extend(
+                    str(item.get("question_type_id", "")) for item in assignments
+                )
+            if missing_pointclouds:
+                errors.append(
+                    f"manifest: {len(missing_pointclouds)} pointcloud path(s) do not exist"
+                )
+            if invalid_pointclouds:
+                errors.append(f"manifest: {len(invalid_pointclouds)} invalid PLY file(s)")
+            unknown_types = sorted(set(assignment_type_ids) - set(QUESTION_TYPE_IDS))
+            if unknown_types:
+                errors.append(f"manifest: unknown assignment type IDs: {unknown_types}")
+            if pointclouds and sidecars < len(pointclouds):
                 warnings.append(
-                    f"manifest: {single_view} scene(s) have fewer than two source views"
+                    f"manifest: {len(pointclouds) - sidecars} pointcloud(s) have no reconstruction sidecar; "
+                    "MapAnything rerun is required for pixel-to-point fusion"
                 )
             manifest_report = {
                 "path": str(manifest_path),
                 "scene_count": len(scenes),
                 "environment_count": len({scene.environment_id for scene in scenes}),
                 "image_count": sum(len(scene.images) for scene in scenes),
-                "missing_image_count": len(missing_images),
+                "video_scene_count": video_scenes,
+                "single_image_scene_count": single_view,
+                "multi_image_scene_count": sum(len(scene.images) > 1 for scene in scenes),
+                "missing_media_count": len(missing_media),
+                "missing_image_count": len(missing_media),
                 "single_view_scene_count": single_view,
+                "pointcloud_count": len(pointclouds),
+                "missing_pointcloud_count": len(missing_pointclouds),
+                "invalid_pointcloud_count": len(invalid_pointclouds),
+                "pointcloud_sidecar_count": sidecars,
+                "point_count_min": min((item["point_count"] for item in pointclouds), default=0),
+                "point_count_max": max((item["point_count"] for item in pointclouds), default=0),
+                "assignment_count": len(assignment_type_ids),
+                "assignment_type_count": len(set(assignment_type_ids)),
             }
         except Exception as exc:
             errors.append(f"manifest: {type(exc).__name__}: {exc}")

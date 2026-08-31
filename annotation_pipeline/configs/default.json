@@ -7,6 +7,13 @@
     "fusion": {"backend": "demo"},
     "llm": {"backend": "demo"}
   },
+  "inputs": {
+    "single_image_min_support_views": 1,
+    "multi_image_min_support_views": 2,
+    "video_min_support_views": 1,
+    "video_frame_count": 8,
+    "video_timeout_seconds": 900
+  },
   "thresholds": {
     "min_support_views": 2,
     "min_projection_precision": 0.8,
