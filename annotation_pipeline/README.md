@@ -165,8 +165,7 @@ status. The downstream evidence-preserving max-flow solver retains these exact r
 or manually edited manifests whose minor-type counts differ before any model service is started.
 Refill manifests are exempt because they preserve missing slots from the original balanced ledger.
 
-On this server, fetch only the referenced files instead of downloading `/sftdata` and
-`/Pointcloud-VQA` in full:
+For small pilots, fetch only the referenced files:
 
 ```bash
 python3 -m selfbench fetch-assets \
@@ -185,9 +184,22 @@ bash blob_manager.sh
 ```
 
 Then run `download <blob_path> <server_path>` inside the prompt. For example,
-`download /sj0521 /root/nyp2/3D-anything/data_sj/refDrone_train`. Keep SelfBench
-transfers manifest-bounded rather than downloading all of `/sftdata` or
-`/Pointcloud-VQA`.
+`download /sj0521 /root/nyp2/3D-anything/data_sj/refDrone_train`.
+
+For the full 1,500-scene build, do not invoke AzCopy once per file. Mirror the ten
+dataset roots used by the five supported datasets with two controlled directory-level
+downloads at a time, then resolve every production manifest against that local cache:
+
+```bash
+python3 scripts/prefetch_source_cache.py \
+  --cache-root /data/3D-Self-Bench/source-cache \
+  --blob-manager /home/aiscuser/tools/blob_manager.py \
+  --workers 2
+```
+
+Completed roots have durable markers under `.selfbench-bulk/`, so reruns reuse them.
+The controller fails closed if a manifest asset is absent from the cache; it does not
+silently mix cached and per-file downloads.
 
 The checked-in pilot manifest resolves to 15 scenes across five datasets: 9 single-image scenes,
 3 multi-image scenes, and 3 video scenes. It references 39 local assets (15 PLY, 21 images, and
@@ -302,12 +314,34 @@ python3 scripts/run_full_production.py \
   --reserve-manifest /data/selfbench-production-inputs/reserve/all.remote.jsonl
 ```
 
-Add `--execute`, `--staging-root`, and `--output` to start annotation. The controller downloads only
-one target/refill shard at a time, runs production doctor before every GPU window, preserves the
-parent assignment ledger across same-dataset replacements, stops all model services, verifies the
-keepalive restoration, and releases accepted staging data unless `--keep-staging` is set. It is
-resumable: previously attempted target scenes are not rerun; missing assignment pairs go directly
-to unused reserves. Final publication still requires the full-ledger completion gate.
+Add `--execute`, `--staging-root`, `--output`, and `--source-cache-root` to start annotation:
+
+```bash
+python3 scripts/run_full_production.py \
+  --batch-index /data/selfbench-production-inputs/target/batches.jsonl \
+  --target-manifest /data/selfbench-production-inputs/target/full-1500.remote.jsonl \
+  --reserve-manifest /data/selfbench-production-inputs/reserve/all.remote.jsonl \
+  --source-cache-root /data/3D-Self-Bench/source-cache \
+  --staging-root /data/3D-Self-Bench/staging \
+  --output /data/3D-Self-Bench/run \
+  --workers 3 \
+  --execute
+```
+
+The default production epoch combines 20 ten-scene ledger batches. One resident
+Qwen/visual/MapAnything bundle therefore processes 200 target scenes plus all of their
+batched evidence refills, while the next epoch is prepared concurrently. The doctor accepts
+multiple shard IDs only when they share the same parent ledger contract.
+
+Question types are not forced onto an evidence-ineligible scene. The global assignment solver
+may exchange slots across completed scenes while preserving every original assignment ID and the
+exact 15-by-200 quota. A scene is accepted only with two distinct evidence-backed QA outputs, and
+the final full-ledger gate verifies exactly 1,500 accepted scenes, two QA per scene, all 3,000
+assignment IDs exactly once, and 200 QA for every type.
+
+Production video annotation uses sparse selected-frame SAM2 tracking by default. The controller
+stops all model services after each bounded window, verifies keepalive restoration, and releases
+accepted staging data unless `--keep-staging` is set. Previously attempted scenes are not rerun.
 
 For additional command adapters, commands are executed as argument arrays without a shell. The
 supported placeholders are:
@@ -321,8 +355,8 @@ doctor checks config types, placeholders, executables, adapter files, duplicate 
 images, environment counts, and single-view scenes. Demo providers are reported as warnings so a
 contract smoke cannot be mistaken for a production-model run.
 
-Use `--workers 1` for a single local GPU, or raise it only when the adapters handle device
-scheduling. Each scene has a state file and completed stages are skipped by default.
+Use `--workers 1` for a single local GPU. The production service bundle has been validated with
+`--workers 3`; each scene has a state file and completed stages are skipped by default.
 
 Useful commands:
 
@@ -430,12 +464,21 @@ The LLM adapter handles three tasks:
 
 The deterministic fact engine always assigns the gold letter after options are shuffled.
 
+If fusion produces no stronger audited event, the production adapter may emit one neutral
+static scene-state event from a fused entity and its support-surface region. The rule consumes
+only entities and regions that independently passed the 2D mask and 3D lift gates, records its
+participant, region, point-query inputs, rule ID, and audit meaning, and never invents motion or
+intent. Examples include `normal_traffic`, `pedestrian_safe_position`, and neutral
+`vehicle_ground_context` or `object_region_context` states. The production config keeps schema
+version 1 and uses `pipeline_revision=static-state-fusion-v2` so stale completed scene states are
+recomputed.
+
 ## Implementation status
 
 The visual, MapAnything, fusion, and Qwen adapters are implemented. Real-model runs now cover all
 three media shapes: AVIMath single image, AirCopBench synchronized multi-image, and an
-UrbanVideoBench 140-frame video. Dense SAM2 propagation over the original video is implemented;
-for long navigation videos it enriches evidence when an object persists, while a same-frame
+UrbanVideoBench 140-frame video. Sparse selected-frame SAM2 propagation is the production default;
+dense propagation remains available as explicit enrichment, while a same-frame
 SAM2-mask-to-MapAnything-point query remains valid with one-view entity support. The real video
 run produced 30 fused entities, four regions, ten Situated/Scene QA, and passed validation. Its
 run-level export correctly failed closed because the frozen two-slot plan requested an Event type
@@ -466,6 +509,13 @@ The post-run quality auditor now summarizes all 62 attempts by dataset and media
 changing evidence thresholds. The first read-only 3D input converter is also implemented: it
 turns canonical role point indices into specially colored PLY files while preserving point order
 and recording source/output digests. A 15-type contract run converted one real QA per type.
+
+The persistent-epoch refactor was validated on a real 20-scene GPU run with three concurrent
+scene workers. One model startup served both target and batched refill passes, selected-frame video
+tracking processed only the benchmark frames, service cleanup passed, and the keepalive was
+restored. An offline replay of the static-state fallback over 30 frozen real fused graphs increased
+event-capable scenes from 4 to 26; the exact 60-slot global max-flow assignment then passed without
+lowering evidence thresholds.
 
 The current production-readiness audit, double-stream architecture diagram, expected output schema,
 real-run evidence, and remaining work are documented in

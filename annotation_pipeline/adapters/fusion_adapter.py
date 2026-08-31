@@ -6,14 +6,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PIL import Image
 
+ROOT = Path(__file__).parents[1].resolve()
+sys.path.insert(0, str(ROOT))
+
 from query_roles import entity_query_label, region_query_label
 from plyfile import PlyData
+from selfbench.static_events import static_state_event
 
 
 def _entity_priority(item: dict[str, Any]) -> tuple[int, str]:
@@ -215,6 +220,10 @@ def fuse(payload: dict[str, Any], output_dir: Path) -> dict[str, Any]:
             value = dict(event)
             value["participants"] = participants
             events.append(value)
+    if not events:
+        fallback_event = static_state_event(entities, regions)
+        if fallback_event is not None:
+            events.append(fallback_event)
 
     observers = [
         {

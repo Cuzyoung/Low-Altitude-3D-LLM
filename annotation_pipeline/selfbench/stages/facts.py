@@ -25,6 +25,11 @@ EVENT_TYPES = (
     "construction_activity",
     "normal_traffic",
     "flood_affected_infrastructure",
+    "pedestrian_ground_context",
+    "vehicle_ground_context",
+    "infrastructure_ground_context",
+    "vegetation_ground_context",
+    "object_region_context",
 )
 SEVERITIES = ("low", "medium", "high", "critical")
 
@@ -374,7 +379,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         if participant_ids and event_region_ids:
             facts.append(_fact(
                 graph, "event", "event_state_classification",
-                "Based on the static arrangement of objects and functional regions, what is the state of the marked event?",
+                "Based on the static arrangement of objects and functional regions, which audited scene state is present?",
                 _event_choices(str(event["type"])),
                 event["type"], participant_ids, event_region_ids,
             ))
@@ -392,7 +397,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
             ]
             facts.append(_fact(
                 graph, "event", "event_participant_grounding",
-                "Which marked object is the primary participant in the current event?",
+                "Which marked object is the primary participant in the audited scene state?",
                 participant_choices, participant_id,
                 [item["entity_id"] for item in participant_choice_entities], event_region_ids,
             ))
@@ -400,7 +405,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         if len(regions) == 4 and participant_ids and event_region_ids:
             facts.append(_fact(
                 graph, "event", "event_location_grounding",
-                "In which marked functional region does the current event primarily occur?",
+                "In which marked functional region is the audited scene state grounded?",
                 region_choices, event_region_id,
                 participant_ids,
                 [item["region_id"] for item in regions],
@@ -416,7 +421,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
             ]
             facts.append(_fact(
                 graph, "event", "event_evidence_selection",
-                "Which cross-modal fact most directly supports the current event label?",
+                "Which cross-modal fact most directly supports the audited scene-state label?",
                 evidence_choices, correct_evidence,
                 participant_ids, event_region_ids,
             ))
@@ -425,7 +430,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
             severity_choices = [_choice(value, value) for value in SEVERITIES]
             facts.append(_fact(
                 graph, "event", "event_severity_priority",
-                "According to the dataset's predefined event rules, what is the severity level of the current event?",
+                "Under the predefined audit rules, what priority level is assigned to this scene state?",
                 severity_choices, event["severity"],
                 participant_ids, event_region_ids,
             ))

@@ -66,6 +66,20 @@ class ProductionShardDoctorTest(unittest.TestCase):
             self.assertFalse(report["ok"])
             self.assertTrue(any("duplicated" in value for value in report["errors"]))
 
+    def test_epoch_accepts_multiple_shard_ids_from_one_parent_ledger(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = root / "epoch.jsonl"
+            first = self._row(root, "scene-1", ("q1", "q2"))
+            second = self._row(root, "scene-2", ("q3", "q4"))
+            second["metadata"]["production_shard_id"] = "batch-0002"
+            write_jsonl(manifest, [first, second])
+            report = inspect(None, manifest)
+            self.assertTrue(report["ok"], report["errors"])
+            shard = report["manifest"]["production_shard"]
+            self.assertIsNone(shard["shard_id"])
+            self.assertEqual(shard["shard_ids"], ["batch-0001", "batch-0002"])
+
 
 if __name__ == "__main__":
     unittest.main()

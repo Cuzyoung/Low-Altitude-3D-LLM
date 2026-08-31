@@ -266,6 +266,47 @@ def rebuild_run_summary(run_root: Path, target_manifest: Path | None = None) -> 
     return summary
 
 
+def process_manifest(
+    manifest: Path,
+    run_root: Path,
+    config_path: Path | None,
+    workers: int,
+    resume: bool = True,
+) -> dict:
+    """Process scenes without requiring an interim global assignment solution.
+
+    Production shards are intentionally smaller than the frozen 1,500-scene
+    ledger. Exact 15-by-200 assignment is therefore meaningful only at the final
+    completion gate, not after each shard. This entry point persists every scene
+    result and reports stage failures while deferring global max-flow selection.
+    """
+
+    config = load_config(config_path)
+    scenes = load_manifest(manifest)
+    failures: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        future_map = {
+            pool.submit(run_scene, scene, run_root, config, resume, STAGES): scene.scene_id
+            for scene in scenes
+        }
+        for future in as_completed(future_map):
+            scene_id = future_map[future]
+            try:
+                future.result()
+            except Exception as exc:
+                failures[scene_id] = f"{type(exc).__name__}: {exc}"
+    progress = _cumulative_run_progress(run_root)
+    report = {
+        "status": "completed_with_rejections" if failures else "completed",
+        "invocation_scene_count": len(scenes),
+        "invocation_failure_count": len(failures),
+        "invocation_failures": failures,
+        **progress,
+    }
+    write_json(run_root / "processing_summary.json", report)
+    return report
+
+
 def run_manifest(
     manifest: Path,
     run_root: Path,

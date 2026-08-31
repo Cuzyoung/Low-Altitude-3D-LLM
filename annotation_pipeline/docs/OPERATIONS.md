@@ -22,7 +22,7 @@ These rules are mandatory and take precedence over normal pipeline operations.
 The production launcher must enforce cleanup with a `finally`/trap path; manual
 cleanup is not an acceptable primary mechanism.
 
-## Blob access and bounded downloads
+## Blob access and production source cache
 
 Use the server wrapper because it discovers the bundled AzCopy binary and keeps
 AzCopy state in a writable workspace directory:
@@ -47,6 +47,23 @@ Example:
 download /sj0521 /root/nyp2/3D-anything/data_sj/refDrone_train
 ```
 
-For SelfBench, download only the files referenced by the current batch manifest.
-Do not mirror all of `/sftdata` or `/Pointcloud-VQA`. Verify the destination path
-and available disk space before confirming a transfer.
+Use per-file manifest downloads only for small pilots. For 1,500-scene production,
+use `scripts/prefetch_source_cache.py` to mirror the ten approved five-dataset roots
+through directory-level AzCopy calls. Do not mirror the top-level `/sftdata` or
+`/Pointcloud-VQA` namespaces. Verify the cache destination and free disk space first.
+Pass the same cache to the controller with `--source-cache-root`; missing indexed
+assets are fatal.
+
+## Persistent production epochs
+
+The controller groups 20 ten-scene ledger batches into one 200-scene GPU epoch by
+default. Qwen, the visual expert service, and MapAnything start once per epoch and stay
+resident through the target pass and every evidence-preserving refill round. Use
+`--workers 3` on the validated eight-A100 layout. Do not open one model window per
+batch or per replacement scene.
+
+The next epoch may be prepared while the current epoch uses the GPUs. Production video
+tracking is sparse over deterministic selected frames; dense full-video propagation is
+an explicit enrichment mode. Every epoch must exit through
+`scripts/gpu_inference_window.py`; success requires stopped services, no remaining
+workload GPU PIDs, and restored `/blob/thinking.py`.

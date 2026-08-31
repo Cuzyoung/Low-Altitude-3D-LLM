@@ -81,8 +81,10 @@ def fetch_manifest_assets(
     blob_manager: Path,
     *,
     timeout_seconds: int = 7200,
+    source_cache_root: Path | None = None,
 ) -> dict[str, Any]:
-    plan = build_download_plan(manifest, output_root)
+    asset_root = source_cache_root.resolve() if source_cache_root else output_root
+    plan = build_download_plan(manifest, asset_root)
     downloaded = []
     reused = []
     failures = []
@@ -94,6 +96,14 @@ def fetch_manifest_assets(
         _promote_nested_download(item.local)
         if item.local.is_file() and item.local.stat().st_size > 0:
             reused.append(str(item.local))
+            continue
+        if source_cache_root is not None:
+            failures.append({
+                "remote": item.remote,
+                "local": str(item.local),
+                "returncode": None,
+                "stderr": "asset is missing from the completed bulk source cache",
+            })
             continue
         item.local.parent.mkdir(parents=True, exist_ok=True)
         completed = subprocess.run(
@@ -120,7 +130,7 @@ def fetch_manifest_assets(
         else:
             downloaded.append(str(item.local))
     if not failures:
-        _rewrite_manifest(manifest, output_manifest, output_root)
+        _rewrite_manifest(manifest, output_manifest, asset_root)
     report = {
         "source_manifest": str(manifest.resolve()),
         "output_manifest": str(output_manifest.resolve()),
@@ -129,6 +139,8 @@ def fetch_manifest_assets(
         "downloaded_count": len(downloaded),
         "reused_count": len(reused),
         "failures": failures,
+        "source_cache_root": str(asset_root) if source_cache_root else None,
+        "mode": "bulk-cache-index" if source_cache_root else "exact-download",
     }
     write_json(output_manifest.with_suffix(".fetch-report.json"), report)
     if failures:

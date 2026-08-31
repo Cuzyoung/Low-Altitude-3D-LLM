@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "pipeline_revision": "static-state-fusion-v2",
   "seed": 20260831,
   "providers": {
     "visual": {

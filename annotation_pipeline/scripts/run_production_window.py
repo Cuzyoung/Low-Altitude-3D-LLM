@@ -15,8 +15,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 ROOT = Path(__file__).parents[1].resolve()
+sys.path.insert(0, str(ROOT))
+
+from selfbench.production_epoch import run_production_epoch  # noqa: E402
+
+
 QWEN_REVISION = "59d61f3ce65a6d9863b86d2e96597125219dc754"
 MAP_REVISION = "a1d87e9086706fb9974f3be5a3e3a0ca5401c5aa"
 
@@ -86,7 +90,9 @@ def _start(command: list[str], gpu_ids: str, log_path: Path) -> tuple[subprocess
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--manifest", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--manifest", type=Path)
+    inputs.add_argument("--epoch-spec", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=ROOT / "configs" / "production.json")
     parser.add_argument("--scene-id", action="append")
@@ -139,6 +145,7 @@ def main() -> int:
             "--grounding-dino", str(ROOT / "model_cache" / "grounding-dino-base-12bdfa3"),
             "--sam-checkpoint", str(ROOT / "model_cache" / "sam2.1-hiera-base-plus-b732075" / "sam2.1_hiera_base_plus.pt"),
             "--dinov2", str(ROOT / "model_cache" / "dinov2-base-f9e44c8"),
+            "--video-tracking-mode", "sparse",
             "--device", "cuda:0", "--port", "8010",
         ]
         visual, visual_log = _start(visual_command, args.visual_gpu, service_dir / "visual.log")
@@ -160,16 +167,27 @@ def main() -> int:
         report["healthy_at"] = _now()
         _atomic_json(service_dir / "services.json", report)
 
-        command = [
-            sys.executable, "-m", "selfbench", "run",
-            "--manifest", str(args.manifest.resolve()),
-            "--output", str(output),
-            "--config", str(args.config.resolve()),
-            "--workers", str(args.workers),
-        ]
-        for scene_id in args.scene_id or []:
-            command.extend(["--scene-id", scene_id])
-        exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
+        if args.epoch_spec is not None:
+            try:
+                epoch = run_production_epoch(
+                    args.epoch_spec.resolve(), output, args.config.resolve(), args.workers
+                )
+                report["epoch"] = epoch
+                exit_code = 0
+            except Exception as exc:
+                report["pipeline_error"] = f"{type(exc).__name__}: {exc}"
+                exit_code = 1
+        else:
+            command = [
+                sys.executable, "-m", "selfbench", "run",
+                "--manifest", str(args.manifest.resolve()),
+                "--output", str(output),
+                "--config", str(args.config.resolve()),
+                "--workers", str(args.workers),
+            ]
+            for scene_id in args.scene_id or []:
+                command.extend(["--scene-id", scene_id])
+            exit_code = subprocess.run(command, cwd=ROOT, check=False).returncode
         report["status"] = "completed" if exit_code == 0 else "pipeline_failed"
         report["pipeline_exit_code"] = exit_code
     except Exception as exc:

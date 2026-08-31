@@ -171,10 +171,12 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
                 if contracts != {"parent-ledger-v1"}:
                     errors.append(f"manifest: unsupported production shard contract: {sorted(contracts)}")
                 if any(len(values) != 1 for values in (
-                    ledger_ids, digests, shard_ids, parent_scene_counts,
+                    ledger_ids, digests, parent_scene_counts,
                     parent_assignment_counts, parent_targets_values,
                 )):
                     errors.append("manifest: production shard metadata is inconsistent across scenes")
+                if not shard_ids or "" in shard_ids:
+                    errors.append("manifest: production shard IDs are empty")
                 digest = next(iter(digests), "")
                 if len(digest) != 64 or any(character not in string.hexdigits for character in digest):
                     errors.append("manifest: production ledger SHA-256 is invalid")
@@ -199,7 +201,8 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
                     errors.append("manifest: production shard must carry exactly two assignments per scene")
                 production_shard_report = {
                     "contract": next(iter(contracts), None),
-                    "shard_id": next(iter(shard_ids), None),
+                    "shard_id": next(iter(shard_ids), None) if len(shard_ids) == 1 else None,
+                    "shard_ids": sorted(shard_ids),
                     "ledger_id": next(iter(ledger_ids), None),
                     "ledger_sha256": digest or None,
                     "parent_scene_count": parent_scene_count,

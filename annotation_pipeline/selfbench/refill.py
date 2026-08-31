@@ -18,7 +18,15 @@ def _plan(row: dict[str, Any]) -> list[dict[str, Any]]:
 def _fulfilled_assignment_ids(run_root: Path) -> set[str]:
     fulfilled: set[str] = set()
     for final_dir in sorted((run_root / "scenes").glob("*/final")):
-        if not (final_dir / "questions.jsonl").is_file():
+        question_path = final_dir / "questions.jsonl"
+        if not question_path.is_file():
+            continue
+        eligible_types = {
+            str(row.get("question_type_id", ""))
+            for row in read_jsonl(question_path)
+            if row.get("question_type_id")
+        }
+        if len(eligible_types) < 2:
             continue
         scene_path = final_dir.parent / "00_ingest" / "scene.json"
         if not scene_path.is_file():

@@ -147,12 +147,14 @@ class VisualRuntime:
         vlm_model: str,
         sam_video_max_objects: int,
         sam_video_min_similarity: float,
+        video_tracking_mode: str,
     ) -> None:
         self.device = torch.device(device)
         self.vlm_url = vlm_url.rstrip("/")
         self.vlm_model = vlm_model
         self.sam_video_max_objects = sam_video_max_objects
         self.sam_video_min_similarity = sam_video_min_similarity
+        self.video_tracking_mode = video_tracking_mode
         oneformer_path = oneformer_path.resolve()
         image_processor_config = json.loads(
             (oneformer_path / "preprocessor_config.json").read_text(encoding="utf-8")
@@ -385,7 +387,7 @@ class VisualRuntime:
         )
         selected_indices = [int(item["source_frame_index"]) for item in selected_frames]
         source_video = Path(str(scene.get("video") or ""))
-        use_dense_video = (
+        use_dense_video = self.video_tracking_mode == "dense" and (
             source_video.is_file()
             and len(selected_indices) == len(paths)
             and len(set(selected_indices)) == len(paths)
@@ -809,6 +811,12 @@ def main() -> None:
     parser.add_argument("--vlm-model", default="Qwen/Qwen3.5-35B-A3B")
     parser.add_argument("--sam-video-max-objects", type=int, default=12)
     parser.add_argument("--sam-video-min-similarity", type=float, default=0.70)
+    parser.add_argument(
+        "--video-tracking-mode",
+        choices=("sparse", "dense"),
+        default="sparse",
+        help="Track only selected benchmark frames by default; dense mode is opt-in.",
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8010)
     args = parser.parse_args()
@@ -816,6 +824,7 @@ def main() -> None:
         args.oneformer, args.grounding_dino, args.sam_checkpoint,
         args.dinov2, args.device, args.vlm_url, args.vlm_model,
         args.sam_video_max_objects, args.sam_video_min_similarity,
+        args.video_tracking_mode,
     )
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 

@@ -50,7 +50,10 @@ class RefillTest(unittest.TestCase):
             write_json(
                 run / "scenes" / "scene-a" / "00_ingest" / "scene.json", accepted
             )
-            write_jsonl(run / "scenes" / "scene-a" / "final" / "questions.jsonl", [{}])
+            write_jsonl(run / "scenes" / "scene-a" / "final" / "questions.jsonl", [
+                {"question_type_id": "0_0"},
+                {"question_type_id": "1_0"},
+            ])
             write_json(run / "scenes" / "scene-b" / "state.json", {
                 "scene_id": "scene-b",
                 "stages": {"validate": {"status": "failed", "error": "no evidence"}},
@@ -69,6 +72,26 @@ class RefillTest(unittest.TestCase):
             rows[0]["metadata"]["reserve_original_question_assignments"][0]["assignment_id"],
             "reserve-b-q1",
         )
+
+    def test_refill_rejects_scene_with_only_one_evidence_type(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "target.jsonl"
+            reserve = root / "reserve.jsonl"
+            output = root / "refill.jsonl"
+            run = root / "run"
+            original = _scene("scene-a", "A", ("0_0", "1_0"))
+            candidate = _scene("reserve-a", "A", ("0_1", "1_1"))
+            write_jsonl(target, [original])
+            write_jsonl(reserve, [original, candidate])
+            write_json(run / "scenes/scene-a/00_ingest/scene.json", original)
+            write_jsonl(run / "scenes/scene-a/final/questions.jsonl", [
+                {"question_type_id": "0_0"},
+            ])
+            report = build_refill_manifest(target, reserve, run, output)
+            rows = read_jsonl(output)
+        self.assertEqual(report["replacement_scene_count"], 1)
+        self.assertEqual(rows[0]["scene_id"], "reserve-a")
 
 
 if __name__ == "__main__":

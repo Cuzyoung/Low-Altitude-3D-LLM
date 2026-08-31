@@ -29,6 +29,14 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--timeout-seconds", type=int, default=3300)
     parser.add_argument("--max-refill-rounds", type=int, default=10)
+    parser.add_argument(
+        "--batches-per-window",
+        type=int,
+        default=20,
+        help="Keep one model bundle resident for this many 10-scene batches",
+    )
+    parser.add_argument("--source-cache-root", type=Path)
+    parser.add_argument("--bulk-download-workers", type=int, default=2)
     parser.add_argument("--keep-staging", action="store_true")
     parser.add_argument(
         "--execute",
@@ -59,6 +67,12 @@ def main() -> None:
         timeout_seconds=args.timeout_seconds,
         max_refill_rounds=args.max_refill_rounds,
         keep_staging=args.keep_staging,
+        batches_per_window=args.batches_per_window,
+        source_cache_root=(
+            args.source_cache_root.expanduser().resolve()
+            if args.source_cache_root else None
+        ),
+        bulk_download_workers=args.bulk_download_workers,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
 

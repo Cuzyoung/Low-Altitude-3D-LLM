@@ -7,12 +7,14 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from selfbench.doctor import inspect
+from selfbench.bulk_cache import mirror_dataset_roots
 from selfbench.fetch import fetch_manifest_assets
-from selfbench.io import read_json, read_jsonl, write_json
+from selfbench.io import read_json, read_jsonl, write_json, write_jsonl
 from selfbench.models import QUESTION_TYPE_IDS
 from selfbench.refill import build_refill_manifest
 from selfbench.runner import rebuild_run_summary
@@ -111,8 +113,8 @@ def _safe_release(path: Path, staging_root: Path) -> None:
         shutil.rmtree(resolved)
 
 
-def _run_gpu_window(
-    manifest: Path,
+def _run_gpu_epoch(
+    epoch_spec: Path,
     run_root: Path,
     window_dir: Path,
     config: Path,
@@ -129,7 +131,7 @@ def _run_gpu_window(
         "--",
         sys.executable,
         str(ROOT / "scripts" / "run_production_window.py"),
-        "--manifest", str(manifest),
+        "--epoch-spec", str(epoch_spec),
         "--output", str(run_root),
         "--config", str(config),
         "--workers", str(workers),
@@ -148,12 +150,70 @@ def _run_gpu_window(
         raise RuntimeError(f"model service failure: {service_report.get('status')}")
     if completed.returncode not in {0, 1}:
         raise RuntimeError(f"GPU window failed operationally with exit {completed.returncode}")
-    return {
+    result = {
         "exit_code": completed.returncode,
         "gpu_status": gpu_report.get("status"),
         "pipeline_status": service_report.get("status"),
         "keepalive_restored": gpu_report.get("keepalive_restored"),
         "all_services_stopped": service_report.get("all_services_stopped"),
+    }
+    if completed.returncode or service_report.get("status") != "completed":
+        raise RuntimeError(f"persistent production epoch failed: {result}")
+    return result
+
+
+def _prepare_epoch(
+    entries: list[dict[str, Any]],
+    epoch_index: int,
+    staging_root: Path,
+    config: Path,
+    blob_manager: Path,
+    reserve_manifest: Path,
+    max_refill_rounds: int,
+    source_cache_root: Path | None,
+) -> dict[str, Any]:
+    first = str(entries[0]["batch_id"])
+    last = str(entries[-1]["batch_id"])
+    epoch_id = f"epoch-{epoch_index:04d}-{first}-{last}"
+    epoch_root = staging_root / "epochs" / epoch_id
+    remote_manifest = epoch_root / "target.remote.jsonl"
+    rows = [
+        row
+        for entry in entries
+        for row in read_jsonl(Path(str(entry["manifest"])).resolve())
+    ]
+    write_jsonl(remote_manifest, rows)
+    local_manifest = epoch_root / "target.local.jsonl"
+    fetch = fetch_manifest_assets(
+        remote_manifest,
+        epoch_root / "target-assets",
+        local_manifest,
+        blob_manager,
+        source_cache_root=source_cache_root,
+    )
+    doctor = inspect(config, local_manifest)
+    if not doctor["ok"]:
+        raise RuntimeError(f"{epoch_id}: target doctor failed: {doctor['errors']}")
+    spec_path = epoch_root / "epoch-spec.json"
+    write_json(spec_path, {
+        "schema_version": "selfbench-production-epoch-v1",
+        "epoch_id": epoch_id,
+        "target_manifest": str(local_manifest),
+        "reserve_manifest": str(reserve_manifest),
+        "staging_root": str(epoch_root / "dynamic"),
+        "blob_manager": str(blob_manager),
+        "max_refill_rounds": max_refill_rounds,
+        "seed": 20260831 + epoch_index * 100,
+        "source_cache_root": str(source_cache_root) if source_cache_root else None,
+    })
+    return {
+        "epoch_id": epoch_id,
+        "epoch_root": epoch_root,
+        "spec_path": spec_path,
+        "batch_ids": [str(entry["batch_id"]) for entry in entries],
+        "scene_count": len(rows),
+        "fetch": fetch,
+        "doctor_warnings": doctor["warnings"],
     }
 
 
@@ -171,10 +231,15 @@ def run_full_production(
     timeout_seconds: int = 3300,
     max_refill_rounds: int = 10,
     keep_staging: bool = False,
+    batches_per_window: int = 20,
+    source_cache_root: Path | None = None,
+    bulk_download_workers: int = 2,
 ) -> dict[str, Any]:
     plan = validate_production_plan(batch_index_path, target_manifest, reserve_manifest)
     if not plan["ok"]:
         raise ValueError("invalid production plan: " + "; ".join(plan["errors"][:10]))
+    if batches_per_window < 1:
+        raise ValueError("batches_per_window must be positive")
     batches = read_jsonl(batch_index_path)
     if selected_batch_ids:
         known = {str(row["batch_id"]) for row in batches}
@@ -185,105 +250,78 @@ def run_full_production(
 
     run_root.mkdir(parents=True, exist_ok=True)
     staging_root.mkdir(parents=True, exist_ok=True)
+    bulk_cache_report = None
+    if source_cache_root is not None:
+        bulk_cache_report = mirror_dataset_roots(
+            source_cache_root, blob_manager, workers=bulk_download_workers
+        )
     controller_path = run_root / "production_controller.json"
+    previous_controller = (
+        read_json(controller_path) if controller_path.is_file() else None
+    )
     controller = {
-        "schema_version": "selfbench-full-production-controller-v1",
+        "schema_version": "selfbench-full-production-controller-v2",
         "plan": plan,
         "selected_batch_count": len(batches),
+        "batches_per_window": batches_per_window,
+        "workers": workers,
+        "source_cache_root": str(source_cache_root) if source_cache_root else None,
+        "bulk_cache": bulk_cache_report,
         "batches": {},
+        "epochs": {},
         "status": "running",
     }
+    if previous_controller:
+        controller["previous_controller"] = previous_controller
     write_json(controller_path, controller)
 
-    for entry in batches:
-        batch_id = str(entry["batch_id"])
-        batch_root = staging_root / batch_id
-        target_remote = Path(str(entry["manifest"]))
-        target_local = batch_root / "target.local.jsonl"
-        target_assets = batch_root / "target-assets"
-        fetch_report = fetch_manifest_assets(
-            target_remote, target_assets, target_local, blob_manager
-        )
-        doctor = inspect(config, target_local)
-        if not doctor["ok"]:
-            raise RuntimeError(f"{batch_id}: target doctor failed: {doctor['errors']}")
-        batch_report: dict[str, Any] = {
-            "target_fetch": fetch_report,
-            "target_doctor_ok": True,
-            "attempts": [],
-        }
-        controller["batches"][batch_id] = batch_report
-        write_json(controller_path, controller)
-
-        target_scene_ids = set(str(value) for value in entry["scene_ids"])
-        previously_attempted = any(
-            path.parent.name in target_scene_ids
-            for path in (run_root / "scenes").glob("*/state.json")
-        )
-        manifest = target_local
-        attempt_offset = 0
-        if previously_attempted:
-            resume_refill = batch_root / "resume-refill.remote.jsonl"
-            resume_report = build_refill_manifest(
-                target_local,
-                reserve_manifest,
-                run_root,
-                resume_refill,
-                seed=20260831,
+    groups = [
+        batches[index:index + batches_per_window]
+        for index in range(0, len(batches), batches_per_window)
+    ]
+    with ThreadPoolExecutor(max_workers=1) as prefetch_pool:
+        future: Future[dict[str, Any]] | None = None
+        if groups:
+            future = prefetch_pool.submit(
+                _prepare_epoch, groups[0], 1, staging_root, config, blob_manager,
+                reserve_manifest, max_refill_rounds, source_cache_root,
             )
-            batch_report["resume_refill_report"] = resume_report
-            if resume_report["replacement_scene_count"] == 0:
-                batch_report["status"] = "completed"
-                if not keep_staging:
-                    _safe_release(batch_root, staging_root)
-                write_json(controller_path, controller)
-                continue
-            resume_local = batch_root / "resume-refill.local.jsonl"
-            resume_assets = batch_root / "resume-refill-assets"
-            fetch_manifest_assets(
-                resume_refill, resume_assets, resume_local, blob_manager
-            )
-            resume_doctor = inspect(config, resume_local)
-            if not resume_doctor["ok"]:
-                raise RuntimeError(f"{batch_id}: resume refill doctor failed: {resume_doctor['errors']}")
-            manifest = resume_local
-            attempt_offset = 1
-
-        for round_index in range(attempt_offset, max_refill_rounds + 1):
-            attempt_id = "target" if round_index == 0 else f"refill-{round_index:02d}"
-            window = run_root / "gpu-windows" / batch_id / attempt_id
-            batch_report["attempts"].append(
-                _run_gpu_window(
-                    manifest, run_root, window, config, workers, timeout_seconds
+        for index, entries in enumerate(groups, start=1):
+            assert future is not None
+            prepared = future.result()
+            if index < len(groups):
+                future = prefetch_pool.submit(
+                    _prepare_epoch, groups[index], index + 1, staging_root, config,
+                    blob_manager, reserve_manifest, max_refill_rounds, source_cache_root,
                 )
-            )
-            refill_remote = batch_root / f"refill-{round_index + 1:02d}.remote.jsonl"
-            refill_report = build_refill_manifest(
-                target_local,
-                reserve_manifest,
-                run_root,
-                refill_remote,
-                seed=20260831 + round_index,
-            )
-            batch_report["attempts"][-1]["refill_report"] = refill_report
+            epoch_id = str(prepared["epoch_id"])
+            epoch_report = {
+                "status": "running",
+                "batch_ids": prepared["batch_ids"],
+                "scene_count": prepared["scene_count"],
+                "fetch": prepared["fetch"],
+                "doctor_warnings": prepared["doctor_warnings"],
+            }
+            controller["epochs"][epoch_id] = epoch_report
             write_json(controller_path, controller)
-            if refill_report["replacement_scene_count"] == 0:
-                batch_report["status"] = "completed"
-                break
-            if round_index >= max_refill_rounds:
-                raise RuntimeError(f"{batch_id}: exceeded {max_refill_rounds} refill rounds")
-            refill_local = batch_root / f"refill-{round_index + 1:02d}.local.jsonl"
-            refill_assets = batch_root / f"refill-{round_index + 1:02d}-assets"
-            fetch_manifest_assets(
-                refill_remote, refill_assets, refill_local, blob_manager
+            window = run_root / "gpu-windows" / "production-epochs" / epoch_id
+            epoch_report["window"] = _run_gpu_epoch(
+                Path(prepared["spec_path"]), run_root, window, config,
+                workers, timeout_seconds,
             )
-            refill_doctor = inspect(config, refill_local)
-            if not refill_doctor["ok"]:
-                raise RuntimeError(f"{batch_id}: refill doctor failed: {refill_doctor['errors']}")
-            manifest = refill_local
-        if not keep_staging:
-            _safe_release(batch_root, staging_root)
-        write_json(controller_path, controller)
+            epoch_output = read_json(
+                run_root / "production-epochs" / epoch_id / "epoch.json"
+            )
+            epoch_report["production"] = epoch_output
+            epoch_report["status"] = "completed"
+            for batch_id in prepared["batch_ids"]:
+                controller["batches"][batch_id] = {
+                    "status": "completed",
+                    "epoch_id": epoch_id,
+                }
+            if not keep_staging:
+                _safe_release(Path(prepared["epoch_root"]), staging_root)
+            write_json(controller_path, controller)
 
     all_batches = len(batches) == plan["batch_count"] and not selected_batch_ids
     if all_batches:
