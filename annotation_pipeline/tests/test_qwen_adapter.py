@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
-from adapters.qwen_vllm_adapter import _compact_payload, _parse_json_content, _task_prompt
+from adapters.qwen_vllm_adapter import (
+    _compact_payload,
+    _max_tokens_for_task,
+    _parse_json_content,
+    _task_prompt,
+)
 
 
 class QwenAdapterTest(unittest.TestCase):
@@ -40,6 +46,44 @@ class QwenAdapterTest(unittest.TestCase):
         self.assertNotIn("visual_input", review["questions"][0])
         self.assertEqual(review["questions"][0]["answer"], "A")
         self.assertLess(len(_task_prompt("rewrite_qa", payload)), 1000)
+
+    def test_summary_compaction_keeps_event_semantics_without_audit_paths(self) -> None:
+        payload = {
+            "scene_graph": {
+                "events": [{
+                    "event_id": "event-1",
+                    "type": "vehicle-on-road",
+                    "status": "observed",
+                    "evidence": ["entity-1 is supported by region-1"],
+                    "gold_audit": {
+                        "inputs": ["/large/local/mask.png"],
+                        "rule_id": "vehicle-on-road-v1",
+                        "passed": True,
+                    },
+                }],
+            },
+        }
+        event = _compact_payload("summarize_scene", payload)["scene_graph"]["events"][0]
+        self.assertEqual(event["event_id"], "event-1")
+        self.assertEqual(event["audit_rule_id"], "vehicle-on-road-v1")
+        self.assertTrue(event["audit_passed"])
+        self.assertNotIn("gold_audit", event)
+        self.assertNotIn("mask.png", str(event))
+
+    def test_global_output_limit_does_not_override_task_safe_budget(self) -> None:
+        with patch.dict("os.environ", {"SELFBENCH_QWEN_MAX_TOKENS": "4096"}, clear=True):
+            self.assertEqual(_max_tokens_for_task("summarize_scene"), 2048)
+            self.assertEqual(_max_tokens_for_task("rewrite_qa"), 1536)
+            self.assertEqual(_max_tokens_for_task("answer_check"), 512)
+        with patch.dict(
+            "os.environ",
+            {
+                "SELFBENCH_QWEN_MAX_TOKENS": "4096",
+                "SELFBENCH_QWEN_SUMMARIZE_SCENE_MAX_TOKENS": "768",
+            },
+            clear=True,
+        ):
+            self.assertEqual(_max_tokens_for_task("summarize_scene"), 768)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,13 @@ value must be written in English, regardless of the input media or source datase
 Return one JSON object and no Markdown."""
 
 
+TASK_DEFAULT_MAX_TOKENS = {
+    "summarize_scene": 2048,
+    "rewrite_qa": 1536,
+    "answer_check": 512,
+}
+
+
 def _compact_payload(task: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Keep only fields the language-only task can actually consume."""
     if task == "rewrite_qa":
@@ -69,7 +76,29 @@ def _compact_payload(task: str, payload: dict[str, Any]) -> dict[str, Any]:
                     }
                     for row in graph.get("regions") or []
                 ],
-                "events": graph.get("events") or [],
+                # Full audit records contain local mask paths and repeated prose.  They
+                # are required by the deterministic auditor, but not by the language
+                # summarizer.  Preserve every event and its grounded semantics while
+                # excluding those context-heavy implementation details.
+                "events": [
+                    {
+                        **{
+                            key: row.get(key)
+                            for key in (
+                                "event_id",
+                                "type",
+                                "status",
+                                "severity",
+                                "participants",
+                                "region_id",
+                                "evidence",
+                            )
+                        },
+                        "audit_rule_id": (row.get("gold_audit") or {}).get("rule_id"),
+                        "audit_passed": (row.get("gold_audit") or {}).get("passed"),
+                    }
+                    for row in graph.get("events") or []
+                ],
                 "cross_modal": graph.get("cross_modal") or {},
             },
             "instruction": payload.get("instruction"),
@@ -82,7 +111,10 @@ def _task_prompt(task: str, payload: dict[str, Any]) -> str:
         "summarize_scene": (
             "Return {summary: string, normalized_vocabulary: object, evidence_ids: array}. "
             "The summary and normalized vocabulary must be English and grounded only in "
-            "the supplied scene graph."
+            "the supplied scene graph. Keep summary under 120 words. In "
+            "normalized_vocabulary, list each unique source label at most once rather "
+            "than repeating entities. Keep evidence_ids to at most 32 representative "
+            "entity, region, or event IDs."
         ),
         "rewrite_qa": (
             "Return {questions: {qa_id: rewritten_question}}. Rewrite wording only; "
@@ -114,15 +146,25 @@ def _parse_json_content(content: str) -> dict[str, Any]:
     return parsed
 
 
+def _max_tokens_for_task(task: str) -> int:
+    """Return a task-safe output budget bounded by the legacy global setting.
+
+    Production historically set ``SELFBENCH_QWEN_MAX_TOKENS=4096`` for every task.
+    That is useful as a global ceiling, but a scene summary does not need 4096 output
+    tokens and reserving them can reject a large, otherwise valid prompt.  A task-
+    specific variable may adjust the default while the legacy setting remains a cap.
+    """
+    default = TASK_DEFAULT_MAX_TOKENS.get(task, 1024)
+    task_key = f"SELFBENCH_QWEN_{task.upper()}_MAX_TOKENS"
+    task_limit = int(os.environ.get(task_key, str(default)))
+    global_limit = int(os.environ.get("SELFBENCH_QWEN_MAX_TOKENS", str(task_limit)))
+    return max(1, min(task_limit, global_limit))
+
+
 def invoke(task: str, payload: dict[str, Any]) -> dict[str, Any]:
     base_url = os.environ.get("SELFBENCH_VLLM_URL", "http://127.0.0.1:8000/v1").rstrip("/")
     model = os.environ.get("SELFBENCH_QWEN_MODEL", "Qwen/Qwen3.5-35B-A3B")
     timeout = int(os.environ.get("SELFBENCH_VLLM_TIMEOUT", "900"))
-    default_max_tokens = {
-        "summarize_scene": 1024,
-        "rewrite_qa": 1536,
-        "answer_check": 512,
-    }.get(task, 1024)
     request_body = {
         "model": model,
         "messages": [
@@ -130,7 +172,7 @@ def invoke(task: str, payload: dict[str, Any]) -> dict[str, Any]:
             {"role": "user", "content": _task_prompt(task, payload)},
         ],
         "temperature": 0.0,
-        "max_tokens": int(os.environ.get("SELFBENCH_QWEN_MAX_TOKENS", str(default_max_tokens))),
+        "max_tokens": _max_tokens_for_task(task),
         "chat_template_kwargs": {"enable_thinking": False},
     }
     request = urllib.request.Request(
