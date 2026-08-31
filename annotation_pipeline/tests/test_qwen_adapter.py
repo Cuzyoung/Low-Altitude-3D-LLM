@@ -9,8 +9,8 @@ class QwenAdapterTest(unittest.TestCase):
     def test_non_thinking_json_parser_accepts_plain_or_fenced_object(self) -> None:
         self.assertEqual(_parse_json_content('{"summary":"ok"}'), {"summary": "ok"})
         self.assertEqual(
-            _parse_json_content('```json\n{"questions": {"qa-1": "问题"}}\n```'),
-            {"questions": {"qa-1": "问题"}},
+            _parse_json_content('```json\n{"questions": {"qa-1": "Where is A?"}}\n```'),
+            {"questions": {"qa-1": "Where is A?"}},
         )
         with self.assertRaises(ValueError):
             _parse_json_content('[1, 2]')
@@ -18,6 +18,7 @@ class QwenAdapterTest(unittest.TestCase):
     def test_prompt_forbids_invention(self) -> None:
         prompt = _task_prompt("summarize_scene", {"scene_id": "scene-1"})
         self.assertIn("grounded only", prompt)
+        self.assertIn("English", prompt)
         with self.assertRaisesRegex(ValueError, "unsupported"):
             _task_prompt("unknown", {})
 
@@ -25,8 +26,8 @@ class QwenAdapterTest(unittest.TestCase):
         payload = {
             "questions": [{
                 "qa_id": "qa-1",
-                "question": "对象 A 在哪里？",
-                "options": {"A": "左", "B": "右", "C": "前", "D": "后"},
+                "question": "Where is Object A?",
+                "options": {"A": "left", "B": "right", "C": "front", "D": "behind"},
                 "pointcloud_input": {"map_path": "/large/scene.ply", "queries": {"A": {}}},
                 "visual_input": {"items": [{"mask": "x" * 10000}]},
                 "cross_modal_checks": {"audit": "y" * 10000},

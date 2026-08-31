@@ -33,6 +33,12 @@ class ProductionReadinessTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing placeholders"):
             load_config(config)
 
+    def test_config_rejects_non_english_benchmark_language(self) -> None:
+        config = self.root / "non-english.json"
+        config.write_text(json.dumps({"qa": {"language": "zh-CN"}}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "English-only"):
+            load_config(config)
+
     def test_command_provider_never_reuses_stale_response(self) -> None:
         adapter = self.root / "no_output.py"
         adapter.write_text("raise SystemExit(0)\n", encoding="utf-8")

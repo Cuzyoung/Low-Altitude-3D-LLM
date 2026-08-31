@@ -123,10 +123,10 @@
   <header class="shell">
     <div class="eyebrow">SelfBench Auto · implementation audit</div>
     <h1>3D 数据自动标注 Pipeline：单图、多图、视频真实闭环均已跑通</h1>
-    <p class="lead">本报告以 <code>/home/aiscuser/gzy-56/lyf/spatial-qa/selfbench-auto</code> 的当前代码、固定版本模型、小切片和真实 GPU 运行产物为准。50-scene Phase-2 已完整跑通：原始场景与同数据集 reserve 共尝试 62 场，50 场接受、12 场拒绝，最终精确发布 100 QA；原始 100 个 assignment ID、15 类配额与 question/answer/audit 均通过 completion gate。62 次尝试的质量审计与首个特殊着色点云 3D LLM 转换器也已落地；外部真值域标定和 1.5K 全量构建仍待完成。</p>
+    <p class="lead">本报告以 <code>/home/aiscuser/gzy-56/lyf/spatial-qa/selfbench-auto</code> 的当前代码、固定版本模型、小切片和真实 GPU 运行产物为准。50-scene Phase-2 已完整跑通：原始场景与同数据集 reserve 共尝试 62 场，50 场接受、12 场拒绝，最终精确发布 100 QA；原始 100 个 assignment ID、15 类配额与 question/answer/audit 均通过 completion gate。62 次尝试的质量审计与首个特殊着色点云 3D LLM 转换器也已落地；现有数据的外部几何代理校验已完成且未通过绝对米制门禁，测绘级外部真值与 1.5K 全量构建仍缺失。</p>
     <div class="chips">
       <span class="chip">审计时间 2026-08-31 UTC</span>
-      <span class="chip">27/27 tests passed</span>
+      <span class="chip">32/32 tests passed</span>
       <span class="chip">real single / multi / video E2E</span>
       <span class="chip">production adapters: 4/4 implemented</span>
       <span class="chip">target: 1.5K scenes / 3K QA</span>
@@ -151,6 +151,9 @@
         <div class="stat"><b class="ok">50 / 100</b><span>50 个有效场景 / 100 QA；62 attempts、12 rejections、72 slot swaps</span></div>
       </div>
       <div class="callout good"><strong>最短结论：</strong>生产链不再是空接口。固定 revision 的 Qwen3.5-35B-A3B、OneFormer、GroundingDINO、SAM2、DINOv2 与 MapAnything 已完成真实单图、多图、视频闭环；Fusion 只接受 mask→point 的可追溯证据，规则引擎拥有 gold，LLM 只负责总结、改写和语言一致性复核。</div>
+      <div class="callout good"><strong>2026-08-31 发布前修复：</strong>Benchmark 自然语言已冻结为 English-only；确定性模板、Qwen/VLM prompt、summary、question/options/answer/query 均带 <code>en</code> 契约，非英文 LLM rewrite 自动回退，validation 阶段拒绝非英文脚本。切片器不再只追求“覆盖 15 类”，而是先计算小类理论最小方差目标并在数据集配额内精确求解：15 场为 15×2，50 场为每类 6–7，1,500 场为每类 200；不可满足时失败关闭。</div>
+      <div class="callout"><strong>防误用门禁：</strong><code>selfbench doctor</code> 会对 initial-asset manifest 独立重算小类目标。旧 <code>pilot-50.local.jsonl</code> 现在会因 3–10/类、variance 6.2222 在模型启动前失败；只有新平衡 manifest 才能进入生产。</div>
+      <div class="callout"><strong>批量任务状态：</strong>1.5K GPU 生产尚未启动。<code>full-1500.jsonl</code> 的 15×200 配额已通过，但全量媒体/点云未本地化，当前 blob 工具仍缺 <code>azcopy</code>；恢复通道后应采用小批次 fetch→generate→validate→release。</div>
       <div class="callout"><strong>当前边界：</strong>这证明三类输入的服务、数据契约、几何 lift、QA、失败关闭与 GPU 生命周期能够闭环，不等于 15-scene 或 1.5K benchmark 已完成。跨视角 identity 精度、长视频追踪收益、UAV 领域几何/语义标定和 15×200 全局求解仍需实验。</div>
       <h3>题目 assignment 已接入</h3>
       <p>Pipeline 已读取初始资产的题型分配，每场景最终只发布两题；若指定题型证据不足，最大流分配器可在场景之间交换题型，并保持每场景两题与全局类型配额，不编造也不降低证据门槛。15-scene contract run 已得到 30 QA，15 类各 2 题；真实 AVIMath smoke 严格按 <code>0_1</code> 与 <code>1_1</code> 发布两题。</p>
@@ -212,7 +215,7 @@
           <tr><td>final / dataset</td><td>每场景及全局聚合；按 subbench/type/split 分桶；问题、答案、audit 和 query 资产分离；特殊着色点云转换器保持 point order，记录源/输出 digest、角色颜色、observer 与重叠策略</td><td><span class="badge ok">colored exporter 已实测</span></td><td>bbox/feature/token 转换器需按最终目标 3D LLM 接口实现；全量发布 provenance 需最终冻结。</td></tr>
         </tbody>
       </table></div>
-      <div class="callout good"><strong>已验证：</strong>当前 27 个测试全部通过。50-scene 生产 pilot 最终为 50 scenes / 100 questions / 100 answers / 100 audits；原始 50 场首轮接受率为 42/50，自动 refill 三轮补齐 8 个有效场景，总尝试 62、拒绝 12。最终 100 个原 assignment ID 全部兑现，15 类 target/selected 逐项一致，72 个 slot 跨场景交换；15 类各 1 道真实 QA 的 colored-point-cloud contract 已通过；所有 GPU 窗口均停止 vLLM/专家服务并恢复保卡程序。</div>
+      <div class="callout good"><strong>已验证：</strong>当前 32 个测试全部通过。50-scene 真实 pilot 最终为 50 scenes / 100 questions / 100 answers / 100 audits；原始 50 场首轮接受率为 42/50，自动 refill 三轮补齐 8 个有效场景，总尝试 62、拒绝 12。该 run 保留为修复前历史审计资产：其小类 target 本身为 3–10，并非最终交换器造成。新 50-scene manifest 已降至理论最小的 6–7；正式 1.5K manifest 为 15 类各 200。英文 15-scene CPU 闭环发布 30 QA，非英文数为 0。</div>
     </section>
 
     <section id="data">
@@ -231,7 +234,7 @@
       <h3>服务器检查</h3>
       <div class="grid-2">
         <div class="card"><h3 class="ok">50-scene 本地切片</h3><ul>
-          <li><code>manifests/pilot-50.local.jsonl</code> 覆盖五数据集各 10 场景：30 单图、10 多图、10 视频；100 个 assignment 覆盖全部 15 类。</li>
+          <li><code>manifests/pilot-50.local.jsonl</code> 覆盖五数据集各 10 场景：30 单图、10 多图、10 视频；它是旧 coverage-only 切片，15 小类为 3–10，仅保留作历史审计。新 <code>manifests/pilot-50-balanced.jsonl</code> 为每类 6–7、方差 0.2222。</li>
           <li>按引用下载 119 个文件：50 PLY、59 图片、10 视频，总计约 1.8 GiB；blob HEAD 预检与下载均为 0 缺失。</li>
           <li>production doctor 通过：50 PLY 均有效，点数 126,560–8,275,479；不需要挂载全量 <code>/sftdata</code> 或 <code>/Pointcloud-VQA</code>。</li>
           <li>50 个旧 PLY 都没有 MapAnything dense sidecar，因此真实融合时按需重建；15-scene contract 仍保留为 30 QA / 15 类各 2 的轻量回归。</li>
@@ -402,7 +405,7 @@
           <li>OneFormer 类别在 UAV 五数据集上做小规模混淆矩阵；保留原类、映射类与 vote ratio。</li>
           <li>GroundingDINO 继续只作 proposal；测量 thing/stuff、面积门和同类 mask-IoU 去重的误杀/漏检。</li>
           <li>DINOv2 跨视图阈值以 ID switch、merge/split 指标校准；不能把 cosine 0.78 当通用真值。</li>
-          <li>MapAnything 做多视场景、重复重建和点云回投实验；绝对米制题在 UAV 域校准前继续禁用。</li>
+          <li><strong>已做代理校验且未通过：</strong>AVIMath 的 5 个双框距离样本 MAPE 74.98%、scale 跨度 26.61×；3 个 AGL 代理样本 MAPE 133.30%、scale 跨度 9.29×。绝对米制题继续禁用，直至获得对齐 LiDAR/depth、相机内外参或 simulator pose。</li>
         </ul></div>
         <div class="card"><h3><span class="priority p0">P0</span>几何与 query 契约</h3><ul class="checklist">
           <li>用多图/视频实测冻结的坐标系、cam2world convention、intrinsics 与 resize/crop 变换。</li>
@@ -525,7 +528,7 @@
         <div class="step"><b>Phase 1A · 切片与契约（完成）</b><span>五数据集各 3 场景，覆盖 9 单图、3 多图、3 视频；39 个引用文件落地。15-scene contract run 产出 30 QA、15 类各 2，初始资产与 canonical query 已接通。</span></div>
         <div class="step"><b>Phase 1B · 真实模型 Pilot（进行中）</b><span>五数据集与单图、多图、视频真实闭环均已有通过样例，SAM2 propagation 已接通；UrbanVideoBench↔AirCopBench 两场景真实候选交换保持了每场景 2 题与全局配额。下一步校准跨视 ID、2D↔3D 门限、长视频策略和事件规则。</span></div>
         <div class="step"><b>Phase 2 · 50-scene pilot（已完成）</b><span>50 accepted / 100 QA，62 attempts / 12 rejections；三轮同数据集 reserve 自动补位并保留原始 assignment ledger，72 次 slot 交换后完成 15 类精确配额。</span></div>
-        <div class="step"><b>Phase 2B · 审计与 3D 转换（已完成）</b><span>质量报告覆盖全部 62 次尝试；首个着色点云转换器已完成 15 类各 1 题的真实 contract。阈值保持不变，下一步用外部 LiDAR/control 子集做尺度校准。</span></div>
+        <div class="step"><b>Phase 2B · 审计与 3D 转换（已完成）</b><span>质量报告覆盖全部 62 次尝试；首个着色点云转换器已完成 15 类各 1 题的真实 contract。现有 AVIMath proxy 已拒绝统一米制尺度；下一步必须补充对齐 LiDAR/depth 或 simulator pose，而不是继续用当前 PLY 自校准。</span></div>
         <div class="step"><b>Phase 3 · Full build</b><span>1,500 场景全量运行，发布 3,000 QA、独立答案、audit、model provenance 与 rejected scenes。</span></div>
       </div>
       <h3>完整端到端完成标准</h3>
@@ -543,7 +546,7 @@
       <h2>8 · 本次审计依据</h2>
       <ul>
         <li>逐文件检查并实跑：providers、runner、全部 stages、四个生产 adapters、GPU window、服务 launcher、配置与测试。</li>
-        <li>执行：<code>python -m unittest discover -s tests</code>，27/27 通过；覆盖单/多图、真实小 MP4、空证据失败关闭、超量 query 角色唯一性、非 top-4 Event participant、跨批累计 rejection、同数据集 refill、最终 completion ledger、洪涝 Event、LLM 最小字段、canonical query、colored PLY 转换、质量审计与 GPU 生命周期。</li>
+        <li>执行：<code>python -m unittest discover -s tests</code>，32/32 通过；新增 English-only contract、非英文脚本拒绝、15-scene exact balance、50-scene minimum-variance balance，以及“平衡切片→英文 QA 发布”的组合回归；原有单/多图、视频、失败关闭、refill、completion ledger、canonical query 与 GPU 生命周期测试继续通过。</li>
         <li>15-scene contract run：15 scenes / 30 QA / 15 types×2 / no failures；证明 assignment 与输出契约闭环。</li>
         <li>真实 LADI 单图完成技术闭环，但因 thing/stuff 重复 proposal 被质量审计拒绝；随后加入类别、面积和 mask-IoU 门。</li>
         <li>重选的真实 LADI pilot <code>runs/pilot-real-ladi-001119-v1</code>：仅按引用下载 1 PNG + 1 PLY；MapAnything 172,914 点且 repeat stable，融合 16 实体/3 区域、生成 9 类候选，并精确发布 <code>0_0 + 1_0</code>。该 pilot 选样不修改冻结 1.5K 资产。</li>
@@ -551,11 +554,12 @@
         <li>真实 AirCopBench 六视图运行 <code>runs/pilot-real-multi-000414-v1</code>：MapAnything 890,643 点且 repeat stable，融合 car/tree、6 区域和 normal-traffic event，生成 9 类候选并精确发布指定 2 题。</li>
         <li>真实 UrbanVideoBench 运行 <code>runs/pilot-real-video-000246-v4</code>：140 帧视频均匀取 8 个 MapAnything key views，全帧 SAM2 propagation 已执行；融合 30 实体、4 区域，生成/校验 10 类 QA。因无可审计 Event，原 <code>2_1 + 0_3</code> 计划只匹配 1/2，run-level 按设计失败关闭。</li>
         <li>真实跨场景 assignment smoke <code>runs/real-assignment-exchange-smoke-v1/report.json</code>：直接读取上述 UrbanVideoBench 与 AirCopBench 的真实候选；Urban 缺 <code>2_0</code>、AirCop 缺 <code>0_1</code>，最大流交换两个 slot 后仍严格得到 2 scenes / 4 QA、每场景 2 题，<code>0_1/0_3/2_0/2_2</code> 各 1，question/answer/audit ID 集一致。</li>
-        <li>50-scene Phase-2 资产：<code>manifests/pilot-50.local.jsonl</code> 与 fetch report 记录 119/119 文件成功、0 失败；doctor 核验 50 scenes / 100 assignments / 15 types，媒体与 PLY 均无缺失。</li>
+        <li>分布根因对账：旧 <code>manifests/pilot-50.local.jsonl</code> 的 assignment 在进入生成器前就已经为 3–10/类、population variance 6.2222；最大流输出逐项等于该 target，因此交换器不是根因。修复后的 <code>pilot-50-balanced.report.json</code> 为 6–7/类、variance 0.2222；<code>full-1500.report.json</code> 为 200/类、variance 0。</li>
         <li>真实生产 run <code>runs/pilot50-batch01</code>：原始 50 场首轮接受 42，按首轮数据集计 AVIMath 10/10、UrbanVideoBench 10/10、AirCop 7/10、FloodNet 7/10、LADI 8/10；refill-r1/r2/r3 从冻结 reserve 同数据集自动补齐，最终累计 62 attempts / 50 completed / 12 rejected。</li>
         <li>最终 <code>dataset/completion.json</code>：50 scenes / 100 questions / 100 answers / 100 audits，100 个原 assignment ID 精确一致，15 类 target/selected 配额精确一致，QA ID 三表一致，状态 <code>completed_with_rejections</code>；<code>dataset/rejections.jsonl</code> 保留全部 12 个失败尝试。</li>
         <li>质量审计 <code>runs/pilot50-batch01/quality/quality_audit.html</code> / <code>quality_audit.json</code>：62 次尝试总通过率 80.65%，首轮 42/50（84%）；多图 10/15、单图 30/37、视频 10/10。通过场景的 projection precision 场景中位数再跨场景统计为 0.9697，mask coverage 为 0.9485；报告明确禁止据此自动放宽阈值。</li>
         <li>3D 输入转换 contract <code>runs/pilot50-batch01/model_inputs/colored-pointcloud-contract15</code>：15 类各 1 道真实题，覆盖三个 subbench 共 11 场景，输出约 102 MiB；每份 <code>conversion.json</code> 可追溯 canonical query、map digest、colored map digest、point order、observer 和角色重叠。</li>
+        <li>外部几何审计 <code>runs/pilot50-batch01/external_geometry/external_geometry_audit.html</code> / <code>.json</code>：只有 AVIMath 为当前 Pilot 提供独立米制 QA proxy；5 个双框距离用统一 scale 拟合后 MAE 13.41 m、MAPE 74.98%，逐场景所需 scale 跨度 26.61×；3 个 AGL 场景 MAE 50.83 m、MAPE 133.30%，scale 跨度 9.29×。因此绝对米制门禁失败，继续只允许相对几何、方向、排序与拓扑。</li>
         <li>真实 FloodNet 运行 <code>runs/pilot-real-flood-001165-v1</code>：MapAnything 170,254 点且 repeat stable；水域占比 0.1803，两个 building 实例与 water mask 接触比为 0.1135/0.0969，通过 <code>flood-mask-adjacency-v1</code>；原 Qwen 闭环以 14 类候选 validation 通过并精确发布 <code>1_2 + 2_0</code> 两题。修复非 top-4 participant 后，在同一冻结融合图上纯 CPU 重建 facts 得到 15/15 类，其中 <code>2_1</code> 正确 participant <code>entity-015</code> 与三个干扰项均有真实 query 资产；该补充尚未重跑 Qwen 最终 QA。</li>
         <li>视频 QA 曾因 30 实体产生的 query label <code>O/W/X/Y/Z</code> 冲突而失败；现已冻结跨实体/区域唯一标签并保留观察者 <code>O</code>，高实体数回归测试已加入。</li>
         <li>Qwen rewrite 请求曾携带完整视觉/点云审计导致 32K 上下文溢出；现只发送 <code>qa_id/question/options</code>，该 10 题请求由 105,013 bytes 降到 2,887 bytes并真实推理通过。</li>

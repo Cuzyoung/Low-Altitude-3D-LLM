@@ -31,6 +31,11 @@ Every formal QA must include 2D evidence, 3D query evidence, cross-modal checks,
 and one unique A-D answer. LLMs may summarize, rewrite, and perform a language-level answer
 consistency check, but the fact engine owns the gold answer.
 
+All released annotations are English-only. The deterministic fact templates, VLM/LLM prompts,
+scene summaries, questions, options, answers, and canonical query records carry the `en` language
+contract. A non-English LLM rewrite is discarded in favor of the deterministic English template,
+and the validation stage fails closed if a published question or option contains non-Latin script.
+
 ## Install and enter through the CLI
 
 ```bash
@@ -146,6 +151,20 @@ python3 -m selfbench import-assets \
   --seed 20260831
 ```
 
+Balanced slicing is enforced at both taxonomy levels. The importer first derives the
+minimum-variance feasible target for all 15 minor types, then selects scenes inside the fixed
+per-dataset quotas. It fails instead of silently emitting a skewed slice. Expected counts are:
+
+- 15 scenes / 30 slots: exactly 2 per minor type;
+- 50 scenes / 100 slots: 6 or 7 per minor type (population variance `2/9`);
+- 1,500 scenes / 3,000 slots: exactly 200 per minor type.
+
+The report records `target_by_question_type_id`, observed counts, min/max, variance, and balance
+status. The downstream evidence-preserving max-flow solver retains these exact requested quotas.
+`selfbench doctor` recomputes the same target for formal initial-asset manifests and rejects legacy
+or manually edited manifests whose minor-type counts differ before any model service is started.
+Refill manifests are exempt because they preserve missing slots from the original balanced ledger.
+
 On this server, fetch only the referenced files instead of downloading `/sftdata` and
 `/Pointcloud-VQA` in full:
 
@@ -165,6 +184,10 @@ The Phase-2 slice is now also local at `manifests/pilot-50.local.jsonl`: 50 scen
 per dataset, with 30 single-image, ten synchronized multi-image, and ten video scenes. Its 119
 referenced files (59 images, ten videos, and 50 PLY files) occupy about 1.8 GiB. Production doctor
 passes with no missing/invalid assets; all 50 legacy PLY files require a MapAnything dense sidecar.
+That historical slice was selected by the former coverage-only heuristic and ranges from 3 to 10
+assignments per minor type. It remains an audit artifact and must not seed a release build. The
+corrected reference slice is `manifests/pilot-50-balanced.jsonl` with 6–7 assignments per minor
+type; `manifests/full-1500.jsonl` is the production manifest with exactly 200 per type.
 
 ## Audit a completed run and derive 3D model inputs
 
@@ -191,6 +214,24 @@ python3 -m selfbench convert-3d \
 Use `--limit N` for a bounded smoke test or repeat `--qa-id <id>` to select exact questions. The
 canonical `scene.ply`, role `.npz`, and `query.json` are never overwritten. Bbox, point-feature,
 and model-token converters remain separate future adapters.
+
+For an independent metric-scale audit, run the calibration script inside the MapAnything
+environment (it needs NumPy, OpenCV, and Pillow). It treats AVIMath metric QA as an external
+annotation proxy, never as LiDAR ground truth:
+
+```bash
+.venvs/mapanything-prod/bin/python scripts/audit_external_geometry.py \
+  --run runs/pilot50-batch01 \
+  --output runs/pilot50-batch01/external_geometry \
+  --avimath-annotations /path/to/avi-math_10k_ans.json \
+  --aircop-annotations /path/to/Sim3_VQA_train.json \
+  --aircop-annotations /path/to/Real2_VQA_train.json \
+  --aircop-annotations /path/to/Sim5_VQA_train.json \
+  --aircop-annotations /path/to/Sim6_VQA_train.json \
+  --floodnet-annotations /path/to/FloodNet/train.json \
+  --ladi-annotations /path/to/LADI/train.json \
+  --urban-annotations /path/to/UrbanVideo/MCQ.json
+```
 
 ## Run
 

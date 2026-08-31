@@ -95,12 +95,37 @@ class AssignmentTest(unittest.TestCase):
         self.assertEqual(report["scene_count"], 15)
         self.assertEqual(report["assignment_count"], 30)
         self.assertEqual(set(report["by_question_type_id"]), set(QUESTION_TYPE_IDS))
+        self.assertEqual(set(report["by_question_type_id"].values()), {2})
+        self.assertEqual(report["minor_type_population_variance"], 0.0)
+        self.assertEqual(report["minor_type_balance"], "exact")
         self.assertEqual(set(report["by_dataset"].values()), {3})
         self.assertEqual(len(rows), 15)
+        self.assertTrue(all(
+            row["metadata"]["assignment_balance_contract"] == "minimum-variance-v1"
+            for row in rows
+        ))
         self.assertGreaterEqual(len(plan), 30)
         self.assertTrue(all(
             item.remote.startswith(("sftdata/", "Pointcloud-VQA/")) for item in plan
         ))
+
+    def test_imports_minimum_variance_50_scene_slice(self) -> None:
+        source = Path(
+            "/home/aiscuser/gzy-56/lyf/spatial-qa/selfbench-initial-assets/"
+            "outputs/seed-20260831/scenes.jsonl"
+        )
+        if not source.is_file():
+            self.skipTest("initial asset fixture is unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            report = import_initial_assets(
+                source, Path(tmp) / "manifest.jsonl", scene_count=50
+            )
+        self.assertEqual(set(report["by_dataset"].values()), {10})
+        self.assertEqual(report["by_question_type_id"], report["target_by_question_type_id"])
+        self.assertEqual(report["minor_type_min"], 6)
+        self.assertEqual(report["minor_type_max"], 7)
+        self.assertAlmostEqual(report["minor_type_population_variance"], 2 / 9)
+        self.assertEqual(report["minor_type_balance"], "minimum_variance")
 
     def test_completion_gate_verifies_original_assignment_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

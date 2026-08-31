@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from selfbench.io import read_json, read_jsonl, stable_hash, write_jsonl
+from selfbench.language import LANGUAGE, is_english_annotation
 from selfbench.models import QUESTION_TYPE_ID_BY_NAME, QUESTION_TYPES, SUBBENCHES, StageContext
 from selfbench.providers import make_provider
 from selfbench.query_contract import SCHEMA_VERSION, file_sha256, write_query_record
@@ -79,6 +80,7 @@ def _build_question(
     map_path = Path(graph["map_path"]).resolve()
     query_record = {
         "schema_version": SCHEMA_VERSION,
+        "language": LANGUAGE,
         "qa_id": qa_id,
         "scene_id": fact["scene_id"],
         "map_path": str(map_path),
@@ -94,6 +96,7 @@ def _build_question(
     write_query_record(query_path, query_record)
     question = {
         "qa_id": qa_id,
+        "language": LANGUAGE,
         "scene_id": fact["scene_id"],
         "subbench": fact["subbench"],
         "question_type": fact["question_type"],
@@ -108,6 +111,7 @@ def _build_question(
     }
     answer_row = {
         "qa_id": qa_id,
+        "language": LANGUAGE,
         "scene_id": fact["scene_id"],
         "fact_id": fact["fact_id"],
         "answer": answer,
@@ -153,8 +157,8 @@ def run(ctx: StageContext) -> None:
             {
                 "questions": rewrite_rows,
                 "instruction": (
-                    "Rewrite only the question wording. Preserve qa_id, semantics, query labels, "
-                    "and all answer options. Do not mention image or point cloud."
+                    "Rewrite only the question wording in English. Preserve qa_id, semantics, "
+                    "query labels, and all answer options. Do not mention image or point cloud."
                 ),
             },
             ctx.stage_dir("qa"),
@@ -162,8 +166,15 @@ def run(ctx: StageContext) -> None:
         rewrites = dict(result.get("questions") or {})
         for row in questions:
             replacement = str(rewrites.get(row["qa_id"], "")).strip()
-            if replacement:
+            if replacement and is_english_annotation(replacement):
                 row["question"] = replacement
+                row["llm_rewrite"] = {"accepted": True, "language": LANGUAGE}
+            elif replacement:
+                row["llm_rewrite"] = {
+                    "accepted": False,
+                    "reason": "non_english_script",
+                    "fallback": "deterministic_english_template",
+                }
 
     if qa_config.get("llm_answer_check") and questions:
         provider = make_provider(ctx.config, "llm")

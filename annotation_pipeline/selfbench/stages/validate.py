@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from selfbench.io import read_jsonl, write_json
+from selfbench.language import LANGUAGE, is_english_annotation
 from selfbench.models import QUESTION_TYPES, StageContext
 from selfbench.query_contract import read_query_record
 
@@ -15,6 +16,7 @@ def validate_rows(
     answers: list[dict],
     min_support_views: int,
     require_questions: bool = False,
+    language: str = LANGUAGE,
 ) -> dict:
     errors: list[str] = []
     if require_questions and not questions:
@@ -29,12 +31,20 @@ def validate_rows(
             errors.append(f"{qa_id}: unknown question type")
         else:
             type_counts[question_type] += 1
+        if row.get("language") != language:
+            errors.append(f"{qa_id}: language must be {language}")
+        if not is_english_annotation(row.get("question", "")):
+            errors.append(f"{qa_id}: question contains non-English script")
         options = dict(row.get("options") or {})
         if set(options) != set("ABCD") or len(set(options.values())) != 4:
             errors.append(f"{qa_id}: requires four unique A-D options")
+        if not is_english_annotation(options):
+            errors.append(f"{qa_id}: options contain non-English script")
         answer = answer_by_id.get(qa_id)
         if not answer or answer.get("answer") not in options:
             errors.append(f"{qa_id}: invalid or missing answer")
+        elif answer.get("language") != language:
+            errors.append(f"{qa_id}: answer language must be {language}")
         visual_items = list((row.get("visual_input") or {}).get("items") or [])
         view_ids = {item.get("view_id") for item in visual_items if item.get("view_id")}
         checks = row.get("cross_modal_checks") or {}
@@ -88,6 +98,7 @@ def run(ctx: StageContext) -> None:
         require_questions=bool(
             (ctx.scene.metadata or {}).get("question_assignments")
         ),
+        language=str(ctx.config["qa"]["language"]),
     )
     write_json(ctx.stage_file("validate", "report.json"), report)
     if not report["ok"]:

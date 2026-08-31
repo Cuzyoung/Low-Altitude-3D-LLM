@@ -206,7 +206,8 @@ class VisualRuntime:
         prompt = (
             "Describe this low-altitude scene using only visible evidence. Select at most "
             "12 object classes from the supplied ontology. Do not infer motion from static "
-            "frames. Return strict JSON with keys caption and candidate_classes. ONTOLOGY="
+            "frames. Write the caption and all labels in English. Return strict JSON with "
+            "keys caption and candidate_classes. ONTOLOGY="
             + json.dumps(ONTOLOGY)
         )
         content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
@@ -686,7 +687,7 @@ class VisualRuntime:
                             "passed": True,
                             "rule_id": rule_id,
                             "inputs": [entity["entity_id"], region["region_id"], evidence["mask_path"]],
-                            "meaning": "可由冻结的2D mask、语义区域及其3D lift重新计算",
+                            "meaning": "Recomputable from the frozen 2D mask, semantic region, and its 3D lift.",
                         },
                     })
                     break
@@ -740,7 +741,10 @@ class VisualRuntime:
                             ],
                             "facts": metrics,
                             "thresholds": thresholds,
-                            "meaning": "可由同帧实例mask、水域语义mask及其3D lift重新计算；不表示水深或损失",
+                            "meaning": (
+                                "Recomputable from the same-frame instance mask, water semantic "
+                                "mask, and their 3D lifts; it does not estimate water depth or loss."
+                            ),
                         },
                     })
                     accepted = True

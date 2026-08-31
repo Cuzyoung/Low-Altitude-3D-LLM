@@ -11,10 +11,10 @@ from selfbench.models import StageContext, SUBBENCHES
 
 
 DIRECTION_TEXT = {
-    "front": "前方",
-    "right": "右方",
-    "back": "后方",
-    "left": "左方",
+    "front": "in front",
+    "right": "to the right",
+    "back": "behind",
+    "left": "to the left",
 }
 EVENT_TYPES = (
     "pedestrian_unsafe_position",
@@ -70,11 +70,11 @@ def _direction(origin: list[float], target: list[float], observer: dict[str, Any
 
 
 def _entity_text(entity: dict[str, Any]) -> str:
-    return f"对象 {entity['query_label']}"
+    return f"Object {entity['query_label']}"
 
 
 def _region_text(region: dict[str, Any]) -> str:
-    return f"区域 {region['query_label']}"
+    return f"Region {region['query_label']}"
 
 
 def _choice(value: str, text: str) -> dict[str, str]:
@@ -160,6 +160,7 @@ def _fact(
     )
     return {
         "fact_id": fact_id,
+        "language": "en",
         "scene_id": graph["scene_id"],
         "subbench": subbench,
         "question_type": question_type,
@@ -213,7 +214,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
     direction = _direction(observer_pos, target["centroid"], observer)
     facts.append(_fact(
         graph, "situated", "situated_clock_direction",
-        f"相对于观察者 O，{_entity_text(target)}位于哪个主要方向？",
+        f"What is the primary direction of {_entity_text(target)} relative to observer O?",
         [_choice(key, text) for key, text in DIRECTION_TEXT.items()],
         direction, [target["entity_id"]], [], observer["observer_id"],
     ))
@@ -222,7 +223,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         nearest = min(entities, key=lambda item: _distance(observer_pos, item["centroid"]))
         facts.append(_fact(
             graph, "situated", "situated_distance_choice",
-            "A–D 四个标记对象中，哪个对象离观察者 O 最近？",
+            "Which of the marked objects A-D is closest to observer O?",
             entity_choices, nearest["entity_id"],
             [item["entity_id"] for item in entities], [], observer["observer_id"],
         ))
@@ -244,7 +245,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         ]
         facts.append(_fact(
             graph, "situated", "situated_range_order",
-            "以下哪项是三个标记对象相对观察者 O 的正确由近到远顺序？",
+            "Which option orders the three marked objects correctly from nearest to farthest relative to observer O?",
             order_choices, correct_order,
             [item["entity_id"] for item in entities[:3]], [], observer["observer_id"],
         ))
@@ -253,7 +254,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         pair_direction = _direction(entities[0]["centroid"], entities[1]["centroid"], observer)
         facts.append(_fact(
             graph, "situated", "situated_pair_direction",
-            f"在观察者 O 的局部坐标系中，{_entity_text(entities[1])}位于{_entity_text(entities[0])}的哪个方向？",
+            f"In observer O's local coordinate frame, where is {_entity_text(entities[1])} relative to {_entity_text(entities[0])}?",
             [_choice(key, text) for key, text in DIRECTION_TEXT.items()],
             pair_direction, [entities[0]["entity_id"], entities[1]["entity_id"]], [],
             observer["observer_id"],
@@ -267,7 +268,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         composed = min(front_entities, key=lambda item: _distance(observer_pos, item["centroid"]))
         facts.append(_fact(
             graph, "situated", "situated_compositional_grounding",
-            "哪个标记对象位于观察者 O 的前方候选中，并且离 O 最近？",
+            "Which marked object is both in front of observer O and closest to O among the front candidates?",
             entity_choices, composed["entity_id"],
             [item["entity_id"] for item in entities], [], observer["observer_id"],
         ))
@@ -279,7 +280,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         labels.append(f"other-{len(labels)}")
     facts.append(_fact(
         graph, "scene", "scene_object_recognition",
-        f"场景中{_entity_text(recognized)}的语义类别是什么？",
+        f"What is the semantic category of {_entity_text(recognized)} in the scene?",
         [_choice(label, label) for label in labels[:4]], recognized["label"],
         [recognized["entity_id"]], [],
     ))
@@ -298,7 +299,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         count = len(counted_ids)
         facts.append(_fact(
             graph, "scene", "scene_semantic_count",
-            f"{_region_text(count_region)}内共有多少个已标记对象？",
+            f"How many marked objects are contained in {_region_text(count_region)}?",
             _numeric_choices(count), str(count),
             counted_ids, [count_region["region_id"]],
         ))
@@ -314,13 +315,13 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         pair_choices = [
             _choice(
                 f"{entities[a]['entity_id']}+{entities[b]['entity_id']}",
-                f"{_entity_text(entities[a])} 与 {_entity_text(entities[b])}",
+                f"{_entity_text(entities[a])} and {_entity_text(entities[b])}",
             )
             for a, b in pairs
         ]
         facts.append(_fact(
             graph, "scene", "scene_object_relation",
-            "以下哪一对标记对象的 3D 中心距离最近？",
+            "Which pair of marked objects has the smallest distance between their 3D centers?",
             pair_choices, closest_pair,
             [item["entity_id"] for item in entities], [],
             details={"distances": pair_distances},
@@ -341,7 +342,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
             grounded = min(candidates, key=lambda item: _distance(observer_pos, item["centroid"]))
             facts.append(_fact(
                 graph, "scene", "scene_relational_grounding",
-                f"哪个标记对象属于{_region_text(relational_region)}，且离参考观察位置最近？",
+                f"Which marked object belongs to {_region_text(relational_region)} and is closest to the reference observer position?",
                 entity_choices, grounded["entity_id"],
                 [item["entity_id"] for item in entities], [relational_region["region_id"]],
                 observer["observer_id"],
@@ -351,7 +352,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         densest = max(regions, key=lambda item: len(item.get("entity_ids", [])))
         facts.append(_fact(
             graph, "scene", "scene_layout_topology",
-            "四个标记功能区域中，哪个区域包含的已标记对象最多？",
+            "Which of the four marked functional regions contains the most marked objects?",
             region_choices, densest["region_id"],
             sorted({
                 entity_id
@@ -373,7 +374,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         if participant_ids and event_region_ids:
             facts.append(_fact(
                 graph, "event", "event_state_classification",
-                "根据对象与功能区域的静态配置，当前标记事件属于哪种状态？",
+                "Based on the static arrangement of objects and functional regions, what is the state of the marked event?",
                 _event_choices(str(event["type"])),
                 event["type"], participant_ids, event_region_ids,
             ))
@@ -391,7 +392,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
             ]
             facts.append(_fact(
                 graph, "event", "event_participant_grounding",
-                "哪个标记对象是当前事件的核心参与者？",
+                "Which marked object is the primary participant in the current event?",
                 participant_choices, participant_id,
                 [item["entity_id"] for item in participant_choice_entities], event_region_ids,
             ))
@@ -399,7 +400,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
         if len(regions) == 4 and participant_ids and event_region_ids:
             facts.append(_fact(
                 graph, "event", "event_location_grounding",
-                "当前事件主要发生在哪个标记功能区域？",
+                "In which marked functional region does the current event primarily occur?",
                 region_choices, event_region_id,
                 participant_ids,
                 [item["region_id"] for item in regions],
@@ -409,13 +410,13 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
             correct_evidence = str(event["evidence"][0])
             evidence_choices = [
                 _choice(correct_evidence, correct_evidence),
-                _choice("building beside road", "建筑位于道路一侧"),
-                _choice("vegetation near parking", "植被靠近停车区域"),
-                _choice("objects have different colors", "场景对象具有不同颜色"),
+                _choice("building beside road", "a building is beside the road"),
+                _choice("vegetation near parking", "vegetation is near the parking area"),
+                _choice("objects have different colors", "scene objects have different colors"),
             ]
             facts.append(_fact(
                 graph, "event", "event_evidence_selection",
-                "以下哪项跨模态事实最直接支持当前事件标签？",
+                "Which cross-modal fact most directly supports the current event label?",
                 evidence_choices, correct_evidence,
                 participant_ids, event_region_ids,
             ))
@@ -424,7 +425,7 @@ def build_facts(graph: dict[str, Any]) -> list[dict[str, Any]]:
             severity_choices = [_choice(value, value) for value in SEVERITIES]
             facts.append(_fact(
                 graph, "event", "event_severity_priority",
-                "按照数据集预先定义的事件规则，当前事件的严重度等级是什么？",
+                "According to the dataset's predefined event rules, what is the severity level of the current event?",
                 severity_choices, event["severity"],
                 participant_ids, event_region_ids,
             ))

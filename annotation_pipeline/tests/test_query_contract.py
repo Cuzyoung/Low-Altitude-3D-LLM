@@ -56,8 +56,9 @@ class QueryContractTest(unittest.TestCase):
                     "up_vector": [0.0, 0.0, 1.0],
                 },
             },
-            "question": "测试问题？",
-            "options": {"A": "一", "B": "二", "C": "三", "D": "四"},
+            "language": "en",
+            "question": "Which option is correct?",
+            "options": {"A": "one", "B": "two", "C": "three", "D": "four"},
         }
         write_query_record(query_path, record)
         self.assertEqual(read_query_record(query_path), record)

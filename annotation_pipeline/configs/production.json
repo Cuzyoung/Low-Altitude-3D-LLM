@@ -57,6 +57,6 @@
     "rewrite_with_llm": true,
     "llm_answer_check": true,
     "max_per_type_per_scene": 1,
-    "language": "zh-CN"
+    "language": "en"
   }
 }

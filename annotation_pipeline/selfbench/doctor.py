@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import shlex
 import shutil
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from selfbench.assets import balanced_type_targets
 from selfbench.config import load_config
 from selfbench.models import QUESTION_TYPE_IDS
 from selfbench.ply import inspect_ply
@@ -87,6 +89,9 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
             invalid_pointclouds = []
             sidecars = 0
             assignment_type_ids = []
+            initial_asset_manifest = False
+            balance_contract = False
+            replacement_manifest = False
             expects_pointcloud = any(
                 "pointcloud_path" in (scene.metadata or {})
                 or (scene.metadata or {}).get("initial_asset_version")
@@ -94,6 +99,15 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
             )
             for scene in scenes:
                 metadata = scene.metadata or {}
+                initial_asset_manifest = initial_asset_manifest or bool(
+                    metadata.get("initial_asset_version")
+                )
+                balance_contract = balance_contract or bool(
+                    metadata.get("assignment_balance_contract")
+                )
+                replacement_manifest = replacement_manifest or bool(
+                    metadata.get("replacement_policy")
+                )
                 raw_pointcloud = str(metadata.get("pointcloud_path", "")).strip()
                 if not raw_pointcloud:
                     if expects_pointcloud:
@@ -126,6 +140,25 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
             unknown_types = sorted(set(assignment_type_ids) - set(QUESTION_TYPE_IDS))
             if unknown_types:
                 errors.append(f"manifest: unknown assignment type IDs: {unknown_types}")
+            assignment_counts = Counter(assignment_type_ids)
+            assignment_targets = None
+            assignment_variance = None
+            balance_required = (
+                balance_contract
+                or (initial_asset_manifest and len(scenes) in {15, 50, 1500})
+            ) and not replacement_manifest
+            if balance_required:
+                assignment_targets = balanced_type_targets(len(scenes), int(config["seed"]))
+                if assignment_counts != Counter(assignment_targets):
+                    errors.append(
+                        "manifest: initial-asset minor-type quotas are not minimum-variance; "
+                        f"target={assignment_targets}, found={dict(sorted(assignment_counts.items()))}"
+                    )
+                values = [assignment_counts[type_id] for type_id in QUESTION_TYPE_IDS]
+                mean = sum(values) / len(values)
+                assignment_variance = sum(
+                    (value - mean) ** 2 for value in values
+                ) / len(values)
             if pointclouds and sidecars < len(pointclouds):
                 warnings.append(
                     f"manifest: {len(pointclouds) - sidecars} pointcloud(s) have no reconstruction sidecar; "
@@ -150,6 +183,11 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
                 "point_count_max": max((item["point_count"] for item in pointclouds), default=0),
                 "assignment_count": len(assignment_type_ids),
                 "assignment_type_count": len(set(assignment_type_ids)),
+                "assignment_target_by_type_id": assignment_targets,
+                "assignment_by_type_id": dict(sorted(assignment_counts.items())),
+                "assignment_minor_type_min": min(assignment_counts.values(), default=0),
+                "assignment_minor_type_max": max(assignment_counts.values(), default=0),
+                "assignment_minor_type_population_variance": assignment_variance,
             }
         except Exception as exc:
             errors.append(f"manifest: {type(exc).__name__}: {exc}")

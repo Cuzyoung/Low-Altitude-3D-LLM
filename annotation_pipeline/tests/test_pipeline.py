@@ -7,8 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from selfbench.assets import import_initial_assets
 from selfbench.indexer import build_manifest
-from selfbench.io import read_json, read_jsonl, write_json
+from selfbench.io import read_json, read_jsonl, write_json, write_jsonl
+from selfbench.language import is_english_annotation
 from selfbench.models import QUESTION_TYPES
 from selfbench.query_contract import SCHEMA_VERSION, read_query_record
 from selfbench.runner import _cumulative_run_progress, run_manifest, status
@@ -67,6 +69,9 @@ class SelfBenchPipelineTest(unittest.TestCase):
                     path = scene_root / "60_qa" / subbench / f"{question_type}.jsonl"
                     self.assertEqual(len(read_jsonl(path)), 1)
             for row in questions:
+                self.assertEqual(row["language"], "en")
+                self.assertTrue(is_english_annotation(row["question"]))
+                self.assertTrue(is_english_annotation(row["options"]))
                 self.assertEqual(set(row["options"]), set("ABCD"))
                 self.assertGreaterEqual(
                     len({item["view_id"] for item in row["visual_input"]["items"]}),
@@ -87,6 +92,37 @@ class SelfBenchPipelineTest(unittest.TestCase):
         after = read_json(self.run_root / "run_summary.json")
         self.assertEqual(before["question_count"], after["question_count"])
         self.assertEqual(status(self.run_root)["scene_status"], {"completed": 2})
+
+    def test_balanced_15_scene_slice_publishes_english_qa(self) -> None:
+        source = Path(
+            "/home/aiscuser/gzy-56/lyf/spatial-qa/selfbench-initial-assets/"
+            "outputs/seed-20260831/scenes.jsonl"
+        )
+        if not source.is_file():
+            self.skipTest("initial asset fixture is unavailable")
+        image = self.root / "balanced-view.jpg"
+        image.write_bytes(b"demo")
+        imported = self.root / "balanced-import.jsonl"
+        report = import_initial_assets(source, imported, scene_count=15)
+        rows = read_jsonl(imported)
+        for row in rows:
+            row.pop("video", None)
+            row.pop("video_frame_indices", None)
+            row["images"] = [str(image)]
+        local_manifest = self.root / "balanced-local.jsonl"
+        write_jsonl(local_manifest, rows)
+        output = self.root / "balanced-run"
+        summary = run_manifest(local_manifest, output, None, workers=4, resume=False)
+        questions = read_jsonl(output / "dataset" / "questions.jsonl")
+        self.assertEqual(report["minor_type_population_variance"], 0.0)
+        self.assertEqual(set(summary["by_type"].values()), {2})
+        self.assertEqual(len(questions), 30)
+        self.assertTrue(all(row["language"] == "en" for row in questions))
+        self.assertTrue(all(
+            is_english_annotation(row["question"]) and
+            is_english_annotation(row["options"])
+            for row in questions
+        ))
 
     def test_cumulative_progress_keeps_failures_from_prior_batches(self) -> None:
         completed = self.run_root / "scenes" / "scene-completed"

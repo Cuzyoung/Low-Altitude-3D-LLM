@@ -38,7 +38,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "rewrite_with_llm": False,
         "llm_answer_check": False,
         "max_per_type_per_scene": 0,
-        "language": "zh-CN",
+        "language": "en",
     },
 }
 
@@ -163,5 +163,5 @@ def validate_config(config: dict[str, Any]) -> None:
     maximum = qa.get("max_per_type_per_scene")
     if isinstance(maximum, bool) or int(maximum) < 0:
         raise ValueError("qa.max_per_type_per_scene must be zero or positive")
-    if not str(qa.get("language", "")).strip():
-        raise ValueError("qa.language must be non-empty")
+    if str(qa.get("language", "")).strip().lower() != "en":
+        raise ValueError("qa.language must be en; SelfBench annotations are English-only")

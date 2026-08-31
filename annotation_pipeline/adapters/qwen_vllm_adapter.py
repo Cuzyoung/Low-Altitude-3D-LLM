@@ -19,8 +19,9 @@ from typing import Any
 
 SYSTEM_PROMPT = """You compile grounded SelfBench metadata and QA into strict JSON.
 Never invent an object, region, event, relation, measurement, or answer. Use only the
-provided structured evidence. Preserve IDs and answer semantics. Return one JSON
-object and no Markdown."""
+provided structured evidence. Preserve IDs and answer semantics. Every natural-language
+value must be written in English, regardless of the input media or source dataset.
+Return one JSON object and no Markdown."""
 
 
 def _compact_payload(task: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -80,11 +81,12 @@ def _task_prompt(task: str, payload: dict[str, Any]) -> str:
     instructions = {
         "summarize_scene": (
             "Return {summary: string, normalized_vocabulary: object, evidence_ids: array}. "
-            "The summary must be grounded only in the supplied scene graph."
+            "The summary and normalized vocabulary must be English and grounded only in "
+            "the supplied scene graph."
         ),
         "rewrite_qa": (
             "Return {questions: {qa_id: rewritten_question}}. Rewrite wording only; "
-            "preserve roles, options, semantics, and answerability."
+            "write English only and preserve roles, options, semantics, and answerability."
         ),
         "answer_check": (
             "Return {answers: {qa_id: answer_letter}}. Recompute from supplied structured "

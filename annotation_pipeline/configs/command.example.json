@@ -25,6 +25,7 @@
   },
   "qa": {
     "rewrite_with_llm": true,
-    "llm_answer_check": true
+    "llm_answer_check": true,
+    "language": "en"
   }
 }
