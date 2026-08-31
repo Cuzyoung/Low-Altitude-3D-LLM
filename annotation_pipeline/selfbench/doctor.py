@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shlex
 import shutil
+import string
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,8 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
             initial_asset_manifest = False
             balance_contract = False
             replacement_manifest = False
+            shard_metadata: list[dict[str, Any]] = []
+            assignment_ids: list[str] = []
             expects_pointcloud = any(
                 "pointcloud_path" in (scene.metadata or {})
                 or (scene.metadata or {}).get("initial_asset_version")
@@ -108,6 +111,8 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
                 replacement_manifest = replacement_manifest or bool(
                     metadata.get("replacement_policy")
                 )
+                if metadata.get("production_shard_contract"):
+                    shard_metadata.append(metadata)
                 raw_pointcloud = str(metadata.get("pointcloud_path", "")).strip()
                 if not raw_pointcloud:
                     if expects_pointcloud:
@@ -128,6 +133,7 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
                 ]
                 sidecars += int(any(path.is_file() for path in candidates))
                 assignments = list(metadata.get("question_assignments") or [])
+                assignment_ids.extend(str(item.get("assignment_id", "")) for item in assignments)
                 assignment_type_ids.extend(
                     str(item.get("question_type_id", "")) for item in assignments
                 )
@@ -143,10 +149,67 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
             assignment_counts = Counter(assignment_type_ids)
             assignment_targets = None
             assignment_variance = None
+            production_shard = bool(shard_metadata)
+            production_shard_report = None
+            if production_shard:
+                if len(shard_metadata) != len(scenes):
+                    errors.append("manifest: production shard contract is missing from some scenes")
+                contracts = {str(item.get("production_shard_contract")) for item in shard_metadata}
+                ledger_ids = {str(item.get("production_ledger_id")) for item in shard_metadata}
+                digests = {str(item.get("production_ledger_sha256")) for item in shard_metadata}
+                shard_ids = {str(item.get("production_shard_id")) for item in shard_metadata}
+                parent_scene_counts = {
+                    int(item.get("production_parent_scene_count", 0)) for item in shard_metadata
+                }
+                parent_assignment_counts = {
+                    int(item.get("production_parent_assignment_count", 0)) for item in shard_metadata
+                }
+                parent_targets_values = {
+                    tuple(sorted((item.get("production_parent_type_targets") or {}).items()))
+                    for item in shard_metadata
+                }
+                if contracts != {"parent-ledger-v1"}:
+                    errors.append(f"manifest: unsupported production shard contract: {sorted(contracts)}")
+                if any(len(values) != 1 for values in (
+                    ledger_ids, digests, shard_ids, parent_scene_counts,
+                    parent_assignment_counts, parent_targets_values,
+                )):
+                    errors.append("manifest: production shard metadata is inconsistent across scenes")
+                digest = next(iter(digests), "")
+                if len(digest) != 64 or any(character not in string.hexdigits for character in digest):
+                    errors.append("manifest: production ledger SHA-256 is invalid")
+                parent_targets = dict(next(iter(parent_targets_values), ()))
+                if set(parent_targets) != set(QUESTION_TYPE_IDS):
+                    errors.append("manifest: production parent type target keys are incomplete")
+                elif any(
+                    not isinstance(value, int) or value < 0 for value in parent_targets.values()
+                ):
+                    errors.append("manifest: production parent type targets are invalid")
+                parent_assignment_count = next(iter(parent_assignment_counts), 0)
+                parent_scene_count = next(iter(parent_scene_counts), 0)
+                if parent_assignment_count != parent_scene_count * 2:
+                    errors.append("manifest: production parent scene/assignment counts disagree")
+                if parent_targets and sum(parent_targets.values()) != parent_assignment_count:
+                    errors.append("manifest: production parent type targets do not sum to the ledger")
+                if any(assignment_counts[key] > parent_targets.get(key, 0) for key in assignment_counts):
+                    errors.append("manifest: shard assignment count exceeds its parent type target")
+                if not all(assignment_ids) or len(assignment_ids) != len(set(assignment_ids)):
+                    errors.append("manifest: production shard assignment IDs are empty or duplicated")
+                if len(assignment_ids) != len(scenes) * 2:
+                    errors.append("manifest: production shard must carry exactly two assignments per scene")
+                production_shard_report = {
+                    "contract": next(iter(contracts), None),
+                    "shard_id": next(iter(shard_ids), None),
+                    "ledger_id": next(iter(ledger_ids), None),
+                    "ledger_sha256": digest or None,
+                    "parent_scene_count": parent_scene_count,
+                    "parent_assignment_count": parent_assignment_count,
+                    "parent_type_targets": dict(sorted(parent_targets.items())),
+                }
             balance_required = (
                 balance_contract
                 or (initial_asset_manifest and len(scenes) in {15, 50, 1500})
-            ) and not replacement_manifest
+            ) and not replacement_manifest and not production_shard
             if balance_required:
                 assignment_targets = balanced_type_targets(len(scenes), int(config["seed"]))
                 if assignment_counts != Counter(assignment_targets):
@@ -188,6 +251,7 @@ def inspect(config_path: Path | None, manifest_path: Path | None = None) -> dict
                 "assignment_minor_type_min": min(assignment_counts.values(), default=0),
                 "assignment_minor_type_max": max(assignment_counts.values(), default=0),
                 "assignment_minor_type_population_variance": assignment_variance,
+                "production_shard": production_shard_report,
             }
         except Exception as exc:
             errors.append(f"manifest: {type(exc).__name__}: {exc}")

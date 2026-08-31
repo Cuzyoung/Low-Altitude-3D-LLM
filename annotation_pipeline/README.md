@@ -290,6 +290,25 @@ stack, GPU 5 to MapAnything, and leaves GPUs 6–7 free. It stops vLLM and both 
 `all_services_stopped=true` and `gpu-window/gpu-window.json` reports
 `keepalive_restored=true`.
 
+For the frozen 1.5K ledger, use the full-production controller. The batch index, target ledger, and
+reserve manifest are external handoff inputs and are not stored in this annotation repository. A
+read-only invocation validates exact 1,500/3,000/15×200 coverage, 150 ten-scene shards, one shared
+parent-ledger digest, and reserve availability:
+
+```bash
+python3 scripts/run_full_production.py \
+  --batch-index /data/selfbench-production-inputs/target/batches.jsonl \
+  --target-manifest /data/selfbench-production-inputs/target/full-1500.remote.jsonl \
+  --reserve-manifest /data/selfbench-production-inputs/reserve/all.remote.jsonl
+```
+
+Add `--execute`, `--staging-root`, and `--output` to start annotation. The controller downloads only
+one target/refill shard at a time, runs production doctor before every GPU window, preserves the
+parent assignment ledger across same-dataset replacements, stops all model services, verifies the
+keepalive restoration, and releases accepted staging data unless `--keep-staging` is set. It is
+resumable: previously attempted target scenes are not rerun; missing assignment pairs go directly
+to unused reserves. Final publication still requires the full-ledger completion gate.
+
 For additional command adapters, commands are executed as argument arrays without a shell. The
 supported placeholders are:
 
