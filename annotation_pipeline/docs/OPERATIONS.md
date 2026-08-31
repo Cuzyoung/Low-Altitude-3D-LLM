@@ -21,3 +21,32 @@ These rules are mandatory and take precedence over normal pipeline operations.
 
 The production launcher must enforce cleanup with a `finally`/trap path; manual
 cleanup is not an acceptable primary mechanism.
+
+## Blob access and bounded downloads
+
+Use the server wrapper because it discovers the bundled AzCopy binary and keeps
+AzCopy state in a writable workspace directory:
+
+```bash
+cd /home/aiscuser/gzy-56/lyf
+bash blob_manager.sh
+```
+
+Inside the interactive prompt, decline automatic backup unless it is explicitly
+needed, then use:
+
+```text
+ls /
+find <pattern>
+download <blob_path> <server_path>
+```
+
+Example:
+
+```text
+download /sj0521 /root/nyp2/3D-anything/data_sj/refDrone_train
+```
+
+For SelfBench, download only the files referenced by the current batch manifest.
+Do not mirror all of `/sftdata` or `/Pointcloud-VQA`. Verify the destination path
+and available disk space before confirming a transfer.

@@ -153,7 +153,7 @@
       <div class="callout good"><strong>最短结论：</strong>生产链不再是空接口。固定 revision 的 Qwen3.5-35B-A3B、OneFormer、GroundingDINO、SAM2、DINOv2 与 MapAnything 已完成真实单图、多图、视频闭环；Fusion 只接受 mask→point 的可追溯证据，规则引擎拥有 gold，LLM 只负责总结、改写和语言一致性复核。</div>
       <div class="callout good"><strong>2026-08-31 发布前修复：</strong>Benchmark 自然语言已冻结为 English-only；确定性模板、Qwen/VLM prompt、summary、question/options/answer/query 均带 <code>en</code> 契约，非英文 LLM rewrite 自动回退，validation 阶段拒绝非英文脚本。切片器不再只追求“覆盖 15 类”，而是先计算小类理论最小方差目标并在数据集配额内精确求解：15 场为 15×2，50 场为每类 6–7，1,500 场为每类 200；不可满足时失败关闭。</div>
       <div class="callout"><strong>防误用门禁：</strong><code>selfbench doctor</code> 会对 initial-asset manifest 独立重算小类目标。旧 <code>pilot-50.local.jsonl</code> 现在会因 3–10/类、variance 6.2222 在模型启动前失败；只有新平衡 manifest 才能进入生产。</div>
-      <div class="callout"><strong>批量任务状态：</strong>1.5K GPU 生产尚未启动。<code>full-1500.jsonl</code> 的 15×200 配额已通过，但全量媒体/点云未本地化，当前 blob 工具仍缺 <code>azcopy</code>；恢复通道后应采用小批次 fetch→generate→validate→release。</div>
+      <div class="callout"><strong>批量任务状态：</strong>1.5K GPU 生产尚未启动。<code>full-1500.jsonl</code> 的 15×200 配额已通过，全量媒体/点云仍按设计不落本地。Blob 入口已确认：<code>cd /home/aiscuser/gzy-56/lyf &amp;&amp; bash blob_manager.sh</code> 会自动发现 <code>/home/aiscuser/azcopy</code>；根目录读取已验证。正式生产应采用小批次 download→generate→validate→release。</div>
       <div class="callout"><strong>当前边界：</strong>这证明三类输入的服务、数据契约、几何 lift、QA、失败关闭与 GPU 生命周期能够闭环，不等于 15-scene 或 1.5K benchmark 已完成。跨视角 identity 精度、长视频追踪收益、UAV 领域几何/语义标定和 15×200 全局求解仍需实验。</div>
       <h3>题目 assignment 已接入</h3>
       <p>Pipeline 已读取初始资产的题型分配，每场景最终只发布两题；若指定题型证据不足，最大流分配器可在场景之间交换题型，并保持每场景两题与全局类型配额，不编造也不降低证据门槛。15-scene contract run 已得到 30 QA，15 类各 2 题；真实 AVIMath smoke 严格按 <code>0_1</code> 与 <code>1_1</code> 发布两题。</p>

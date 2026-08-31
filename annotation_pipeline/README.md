@@ -176,6 +176,19 @@ python3 -m selfbench fetch-assets \
   --blob-manager /home/aiscuser/tools/blob_manager.py
 ```
 
+For manual Blob inspection or download on this server, use the wrapper that adds
+the bundled AzCopy binary to `PATH`:
+
+```bash
+cd /home/aiscuser/gzy-56/lyf
+bash blob_manager.sh
+```
+
+Then run `download <blob_path> <server_path>` inside the prompt. For example,
+`download /sj0521 /root/nyp2/3D-anything/data_sj/refDrone_train`. Keep SelfBench
+transfers manifest-bounded rather than downloading all of `/sftdata` or
+`/Pointcloud-VQA`.
+
 The checked-in pilot manifest resolves to 15 scenes across five datasets: 9 single-image scenes,
 3 multi-image scenes, and 3 video scenes. It references 39 local assets (15 PLY, 21 images, and
 3 videos) and carries 30 assignments covering all 15 question types.

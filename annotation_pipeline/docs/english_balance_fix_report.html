@@ -77,6 +77,6 @@
     <h2>5 · 大批量生产结论</h2>
     <p class="ok">题型和代码门禁已满足 1,500 scenes / 3,000 English QA 的批量构建条件。</p>
     <p>正式生产应使用 <code>manifests/full-1500.jsonl</code> 和更新后的 <code>configs/production.json</code>，并写入新的 run 目录。旧 <code>pilot-50.local.jsonl</code> 与 <code>runs/pilot50-batch01</code> 是修复前审计资产，不应直接作为最终发布数据；其 3–10 小类分布不应被重新解释为均衡。</p>
-    <p><span class="bad">本轮没有启动 1.5K GPU 任务。</span>当前 full manifest 的 15×200 配额已通过 doctor，但媒体和点云尚未本地化，且本机 blob 工具缺少 <code>azcopy</code>。恢复下载通道后应按小批次拉取、生成、验收并释放切片，避免全量占用 <code>/sftdata</code> 与 <code>/Pointcloud-VQA</code> 空间。</p>
+    <p><span class="bad">本轮没有启动 1.5K GPU 任务。</span>当前 full manifest 的 15×200 配额已通过 doctor，媒体和点云仍按设计不做全量本地化。Blob wrapper 已验证可进入根目录并自动发现 <code>/home/aiscuser/azcopy</code>；正式运行应按小批次下载、生成、验收并释放切片，避免全量占用 <code>/sftdata</code> 与 <code>/Pointcloud-VQA</code> 空间。</p>
   </section>
 </main></body></html>
