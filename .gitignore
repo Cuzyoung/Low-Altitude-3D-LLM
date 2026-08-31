@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Pipeline-generated manifests, run artifacts, and provider logs.
+annotation_pipeline/manifests/
+annotation_pipeline/runs/
+*.request.json
+*.response.json
+*.stdout.log
+*.stderr.log
+
+.DS_Store

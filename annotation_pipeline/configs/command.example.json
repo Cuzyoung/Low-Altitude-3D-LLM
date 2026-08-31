@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "seed": 20260830,
+  "providers": {
+    "visual": {
+      "backend": "command",
+      "command": ["python", "/path/to/visual_adapter.py", "--task", "{task}", "--request", "{request}", "--output", "{output}"],
+      "timeout_seconds": 7200
+    },
+    "reconstruction": {
+      "backend": "command",
+      "command": ["python", "/path/to/mapanything_adapter.py", "--task", "{task}", "--request", "{request}", "--output", "{output}"],
+      "timeout_seconds": 14400
+    },
+    "fusion": {
+      "backend": "command",
+      "command": ["python", "/path/to/fusion_adapter.py", "--task", "{task}", "--request", "{request}", "--output", "{output}"],
+      "timeout_seconds": 7200
+    },
+    "llm": {
+      "backend": "command",
+      "command": ["python", "/path/to/llm_adapter.py", "--task", "{task}", "--request", "{request}", "--output", "{output}"],
+      "timeout_seconds": 3600
+    }
+  },
+  "qa": {
+    "rewrite_with_llm": true,
+    "llm_answer_check": true
+  }
+}
